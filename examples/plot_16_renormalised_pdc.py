@@ -157,8 +157,8 @@ for order, result in [(2, low), (ORDER, test.observed)]:
     print(f"order {order:2d}: {check.status:5s} {check.detail}")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * One simulated recording: a demonstration, not an evaluation. How the two asymptotic tests
 #   behave over many datasets was measured on this chain (protocol ``asymptotic_calibration``,
 #   ``docs/statistics.md``): under a true null neither is liberal, at 30 s and 120 s, with 10 or

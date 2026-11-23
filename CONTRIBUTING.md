@@ -175,7 +175,7 @@ Every tutorial follows the same rules, and `tests/test_examples.py` checks them 
   `dirconn.__version__` and `np.__version__`.
 - It uses the public API only and does not quote benchmark numbers; a comparison inside a tutorial is a
   demonstration with one or two seeds and says so. Measured numbers live in `docs/benchmark_results.md`.
-- It ends with a cell headed "What this does and does not show": the result is predictive and not causal,
+- It ends with a cell headed "Limitations": the result is predictive and not causal,
   the assumptions are printed with `for check in result.provenance.assumptions.checks`, and what the
   tutorial did not test is listed.
 - A tutorial that needs the `sample` dataset has the line `NEEDS_SAMPLE = True` and calls

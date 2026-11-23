@@ -115,8 +115,8 @@ print("A -> C lag profile without mixing:", np.round(profile, 2))
 print("A -> C lag profile with mixing:   ", np.round(profile_mixed, 2))
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * On a simulated linear system PCMCI found the three links with their lags and signs and did not
 #   report the shared-driver pair. This is one system and one seed (a demonstration, not an
 #   evaluation); the validation report (``docs/method_validation.md``) runs it on the reference

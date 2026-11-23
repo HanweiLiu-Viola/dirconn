@@ -145,8 +145,8 @@ ax.set_title("conditional spectral Granger causality from the state-space form")
 print(f"A -> C | B, largest value over frequency: {np.nanmax(spectral.values[0, 2]):.4f}")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * On a simulated linear system the multitaper estimate followed the true spectral Granger
 #   causality without a model order, and its mean over frequency was close to the time-domain
 #   value. This is one system and one or two seeds (a demonstration, not an evaluation); the

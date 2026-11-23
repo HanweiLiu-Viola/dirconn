@@ -151,8 +151,8 @@ print(
 print(selection_table(estimates["multivariate (default)"]))
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * On two simulated networks the multivariate mode removed the indirect link of a chain and the
 #   link between two regions that share a driver, which the pairwise mode reported. This is one
 #   seed of each (a demonstration, not an evaluation).

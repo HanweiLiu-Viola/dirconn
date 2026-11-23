@@ -201,8 +201,8 @@ for label, result in (
         print("   -", line)
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * A significant cell means that its value is unlikely under the null model of the test; it does
 #   not mean that the influence is real, large or causal. The tests here ask whether signals are
 #   related *at all*; a relation through a third region or through a shared input can pass them

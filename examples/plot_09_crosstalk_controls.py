@@ -115,6 +115,7 @@ coupled_rows = summary(coupled)
 # Imaginary coherence is a function of frequency. Its sign is a phase, not a direction: when the
 # delay reaches half a period (here at about 17 Hz) it crosses zero and changes sign, which is why
 # :class:`~dirconn.ImCoh` is marked as undirected.
+# sphinx_gallery_thumbnail_number = 2
 fig, ax = plt.subplots(layout="constrained")
 ImCoh(segment_length=2.0).fit(coupled).plot(kind="directed_spectrum", source="A", target="B", ax=ax)
 ax.axhline(0.0, color="0.5", linewidth=0.8)
@@ -152,8 +153,8 @@ print("controls that point from B to A here:", flipped if flipped else "none")
 # explain a result.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * Zero-delay mixing of independent signals produced Granger influence in both directions, and
 #   TRGC, imcoh and PSI stayed near zero on the same data. These are two signals in one simulation
 #   (a demonstration, not an evaluation); how often each control helps on real recordings is not

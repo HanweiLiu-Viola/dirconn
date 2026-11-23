@@ -132,8 +132,8 @@ print(
 # reports links that do not exist.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * A quadratic coupling that Granger causality did not see was found by transfer entropy, and on
 #   a linear coupling transfer entropy was about half of Granger causality. This is one simulated
 #   system and one seed (a demonstration, not an evaluation); the validation report

@@ -152,8 +152,8 @@ print(f"X leaks into the series of Y with {leak.matrix[2, 1]:.2f} times Y's own 
 # are absent.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The influences into Y that appear in the sensor-based analysis are **leakage**, not
 #   connections: nothing drives Y in the simulation, and the same estimator finds none in the
 #   regions' own series.

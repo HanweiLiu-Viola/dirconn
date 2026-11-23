@@ -199,8 +199,8 @@ check = estimates["conditional (default)"].provenance.assumptions.get("causal_su
 print(f"{check.name}: {check.status}")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * Each false influence above was removed by a control that supplied what the estimate lacked: the
 #   middle region of the chain, the shared driver, the hidden region. That is the evidence that
 #   these influences come from a missing piece and not from noise. In a real recording the missing

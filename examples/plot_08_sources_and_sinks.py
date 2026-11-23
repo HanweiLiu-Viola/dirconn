@@ -162,8 +162,8 @@ for ax, (label, values) in zip(axes, imbalance.items(), strict=True):
     ax.set_title(f"regions: {label}")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * A source or a sink here is a statement about **prediction**: the past of the region helps to
 #   predict others more than the other way round. It is not a statement that the region drives the
 #   others. Tutorial 5 showed influences that are not there, and tutorial 7 showed leakage;
