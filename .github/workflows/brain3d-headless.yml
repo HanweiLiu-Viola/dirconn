@@ -1,0 +1,81 @@
+# Prototype check: does the 3D brain plot render on headless Linux? Runs on the prototype
+# branch only (and by hand). PyVista and VTK are pinned here, not in the package metadata.
+name: brain3d headless (prototype)
+
+on:
+  push:
+    branches: [proto/brain3d-headless]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYVISTA_VERSION: "0.49.2"
+  VTK_VERSION: "9.7.2"
+
+jobs:
+  compute:
+    name: geometry and coordinates (no rendering)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy pytest
+      - run: pytest -v prototypes/brain3d/test_brain3d.py -p no:cacheprovider
+
+  render:
+    name: render (${{ matrix.backend }})
+    needs: compute
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [xvfb, egl, osmesa]
+    env:
+      RENDER_OUT: render-out
+      FSAVERAGE_SUBJECTS_DIR: ${{ github.workspace }}/subjects
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries for ${{ matrix.backend }}
+        run: |
+          sudo apt-get update -q
+          case "${{ matrix.backend }}" in
+            xvfb)   sudo apt-get install -y -q xvfb libgl1 libxrender1 ;;
+            egl)    sudo apt-get install -y -q libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 ;;
+            osmesa) sudo apt-get install -y -q libosmesa6 ;;
+          esac
+      - name: Python packages (PyVista and VTK pinned)
+        run: pip install numpy matplotlib mne nibabel pytest "pyvista==$PYVISTA_VERSION" "vtk==$VTK_VERSION"
+      - name: Cache fsaverage
+        uses: actions/cache@v4
+        with:
+          path: subjects
+          key: fsaverage-mne-v1
+      - name: Fetch fsaverage
+        run: python -c "import mne; mne.datasets.fetch_fsaverage(subjects_dir='subjects', verbose=True)"
+      - name: Render under Xvfb
+        if: matrix.backend == 'xvfb'
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" pytest -v -s prototypes/brain3d/test_render.py -p no:cacheprovider
+      - name: Render with EGL
+        if: matrix.backend == 'egl'
+        env:
+          VTK_DEFAULT_OPENGL_WINDOW: vtkEGLRenderWindow
+          EGL_PLATFORM: surfaceless
+        run: pytest -v -s prototypes/brain3d/test_render.py -p no:cacheprovider
+      - name: Render with OSMesa
+        if: matrix.backend == 'osmesa'
+        env:
+          VTK_DEFAULT_OPENGL_WINDOW: vtkOSOpenGLRenderWindow
+        run: pytest -v -s prototypes/brain3d/test_render.py -p no:cacheprovider
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: render-${{ matrix.backend }}
+          path: render-out
+          if-no-files-found: warn
