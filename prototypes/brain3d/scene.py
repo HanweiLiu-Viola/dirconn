@@ -11,11 +11,13 @@ import pyvista as pv
 NODE_RADIUS = 3.2  # mm
 HEAD = 6.0  # mm, arrow head length
 OUTLINE = {"color": "#303030", "line_width": 1.2}
+# depth peeling is off by default: with it, Mesa (EGL, OSMesa and Xvfb on Linux CI) drops the
+# translucent surface entirely; plain alpha blending draws it on every backend (CI run 46193570271)
 
 
 def render_scene(meshes, xyz, colours, edges, *, directed, cmap, norm, view_names,
                  window=(900, 720), parallel_scale=88.0, focal=(0.0, -18.0, 15.0),
-                 depth_peeling=True, brain_opacity=0.13, silhouettes=True):
+                 depth_peeling=False, brain_opacity=0.13, silhouettes=True):
     """Return {view: RGB image} and the name of the VTK render window class that drew them."""
     directions = [b.CAMERAS[v][0] for v in view_names]
     outline = OUTLINE if silhouettes else None
