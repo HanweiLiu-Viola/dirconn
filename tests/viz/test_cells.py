@@ -4,8 +4,7 @@ import pytest
 matplotlib = pytest.importorskip("matplotlib")
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.colors import Normalize  # noqa: E402
-from matplotlib.patches import Rectangle  # noqa: E402
+from matplotlib.colors import Normalize, to_rgba  # noqa: E402
 from matplotlib.text import Annotation  # noqa: E402
 
 from dirconn.viz._cells import (  # noqa: E402
@@ -99,20 +98,22 @@ class TestTier:
             numbers=False, mark="star_centre", rotate_x=90, tick_fontsize=None, tick_labels=True
         )
 
-    @pytest.mark.parametrize("n", [21, 40, 60])
-    def test_large_dot_and_smaller_ticks(self, n):
-        t = tier(n)
-        assert (t.numbers, t.mark, t.rotate_x, t.tick_labels) == (False, "dot", 90, True)
-        assert t.tick_fontsize == pytest.approx(max(4.0, 9.0 - n / 10))
-
-    def test_tick_font_size_floor(self):
-        assert tier(60).tick_fontsize == pytest.approx(4.0)
-        assert tier(21).tick_fontsize == pytest.approx(6.9)
+    @pytest.mark.parametrize(("n", "fontsize"), [(21, 6.9), (40, 5.0), (60, 4.0)])
+    def test_large_dot_and_smaller_ticks(self, n, fontsize):
+        assert tier(n) == Tier(
+            numbers=False,
+            mark="dot",
+            rotate_x=90,
+            tick_fontsize=pytest.approx(fontsize),
+            tick_labels=True,
+        )
+        assert tier(n).tick_fontsize == pytest.approx(max(4.0, 9.0 - n / 10))
 
     @pytest.mark.parametrize("n", [61, 120])
     def test_very_large_nothing_by_default(self, n):
-        t = tier(n)
-        assert (t.numbers, t.mark, t.tick_labels) == (False, "none", False)
+        assert tier(n) == Tier(
+            numbers=False, mark="none", rotate_x=90, tick_fontsize=None, tick_labels=False
+        )
 
     def test_zero_nodes_rejected(self):
         with pytest.raises(ValueError):
@@ -238,21 +239,48 @@ class TestDrawMarks:
         assert ax.get_xlim() == pytest.approx((-0.5, 2.5))  # the marks do not move the image
         assert ax.get_ylim() == pytest.approx((2.5, -0.5))
 
-    def test_fade_covers_non_significant_defined_cells(self):
+    def test_fade_is_one_overlay_image(self):
         matrix = matrix3()
         significant = np.zeros((3, 3), dtype=bool)
         significant[0, 1] = True
         significant[2, 0] = True
         _, ax = drawn(matrix, numbers=False, significant=significant, mark="fade")
-        patches = [p for p in ax.patches if isinstance(p, Rectangle)]
-        assert len(patches) == 4  # six defined cells, two significant
-        assert all(p.get_alpha() == pytest.approx(0.6) for p in patches)
-        corners = {p.get_xy() for p in patches}
-        assert (0.5, -0.5) not in corners  # cell (0, 1)
-        assert (-0.5, 1.5) not in corners  # cell (2, 0)
-        assert (1.5, -0.5) in corners  # cell (0, 2)
+        assert len(ax.patches) == 0  # no per-cell patches
+        assert len(ax.images) == 2
+        base, overlay = ax.images
+        rgba = np.asarray(overlay.get_array())
+        assert rgba.shape == (3, 3, 4)
+        expected = np.where(~np.isnan(matrix) & ~significant, 0.6, 0.0)
+        np.testing.assert_allclose(rgba[..., 3], expected)
+        np.testing.assert_allclose(rgba[..., :3], 1.0)
+        assert overlay.get_extent() == pytest.approx(base.get_extent())
+        assert overlay.get_interpolation() == "nearest"
+        assert overlay.get_zorder() > base.get_zorder()
+        assert ax.get_xlim() == pytest.approx((-0.5, 2.5))
+        assert ax.get_ylim() == pytest.approx((2.5, -0.5))
         assert stars_of(ax) == []
         assert FADE_LEGEND == "faded: not significant"
+
+    def test_fade_adds_no_patches_for_a_large_matrix(self):
+        rng = np.random.default_rng(0)
+        matrix = rng.uniform(-1, 1, (40, 40))
+        np.fill_diagonal(matrix, np.nan)
+        significant = rng.random((40, 40)) < 0.3
+        _, ax = drawn(matrix, numbers=False, significant=significant, mark="fade")
+        assert len(ax.patches) == 0
+        assert len(ax.images) == 2
+        assert len(ax.texts) == len(ax.collections) == 0
+
+    def test_numbers_sit_above_the_fade_and_take_the_faded_ink(self):
+        matrix = np.array([[np.nan, 0.95], [0.95, np.nan]])
+        significant = np.array([[False, True], [False, False]])
+        _, ax = drawn(matrix, numbers=True, significant=significant, mark="fade")
+        overlay = ax.images[1]
+        texts = numbers_of(ax)
+        assert texts and all(t.get_zorder() > overlay.get_zorder() for t in texts)
+        colour = {t.get_position(): t.get_color() for t in texts}
+        assert colour[(1, 0)] == "white"  # significant: the dark red is not faded
+        assert colour[(0, 1)] == "0.1"  # faded dark red is pale
 
     def test_none_draws_no_marks(self):
         matrix = matrix3()
@@ -263,6 +291,60 @@ class TestDrawMarks:
     def test_without_significance_no_marks(self):
         _, ax = drawn(matrix3(), numbers=False, significant=None, mark="fade")
         assert len(ax.texts) == len(ax.collections) == len(ax.patches) == 0
+        assert len(ax.images) == 1
+
+    def test_dot_colours_follow_the_ink(self):
+        matrix = np.array([[np.nan, 0.95], [0.05, np.nan]])
+        significant = np.array([[False, True], [True, False]])
+        _, ax = drawn(matrix, numbers=False, significant=significant, mark="dot")
+        dots = ax.collections[0]
+        cmap, norm = matplotlib.colormaps["RdBu_r"], Normalize(-1.0, 1.0)
+        faces = dots.get_facecolors()
+        assert len(faces) == 2
+        for (x, y), face in zip(dots.get_offsets(), faces, strict=True):
+            i, j = round(y), round(x)
+            np.testing.assert_allclose(face, to_rgba(ink(cmap(norm(matrix[i, j])))))
+        assert {tuple(f) for f in faces} == {to_rgba("white"), to_rgba("0.1")}
+
+    def test_dots_shrink_for_large_matrices(self):
+        def size(n):
+            matrix = np.full((n, n), 0.5)
+            np.fill_diagonal(matrix, np.nan)
+            _, ax = drawn(matrix, numbers=False, significant=~np.isnan(matrix), mark="dot")
+            return float(np.unique(ax.collections[0].get_sizes())[0])
+
+        assert size(60) < size(30)
+        assert size(30) == pytest.approx(size(3))
+
+    def test_infinite_cells_get_nothing(self):
+        matrix = matrix3()
+        matrix[0, 1] = np.inf
+        matrix[1, 0] = -np.inf
+        significant = np.ones((3, 3), dtype=bool)
+        _, ax = drawn(matrix, numbers=True, significant=significant, mark="star")
+        positions = {t.get_position() for t in numbers_of(ax)}
+        assert len(positions) == 4
+        assert (1, 0) not in positions and (0, 1) not in positions
+        assert len(stars_of(ax)) == 4
+
+    def test_infinite_cells_are_not_faded(self):
+        matrix = matrix3()
+        matrix[0, 1] = np.inf
+        _, ax = drawn(matrix, numbers=False, significant=np.zeros((3, 3), bool), mark="fade")
+        assert np.asarray(ax.images[1].get_array())[0, 1, 3] == 0.0
+
+    def test_masked_cells_get_nothing(self):
+        matrix = np.ma.masked_array(matrix3(), mask=np.zeros((3, 3), dtype=bool))
+        matrix.mask[0, 1] = True
+        significant = np.ones((3, 3), dtype=bool)
+        _, ax = drawn(matrix, numbers=True, significant=significant, mark="star")
+        positions = {t.get_position() for t in numbers_of(ax)}
+        assert len(positions) == 5 and (1, 0) not in positions
+        assert len(stars_of(ax)) == 5
+
+    def test_significance_must_be_boolean(self):
+        with pytest.raises(TypeError, match="bool"):
+            drawn(matrix3(), numbers=False, significant=np.ones((3, 3)), mark="dot")
 
     def test_unknown_mark_rejected(self):
         with pytest.raises(ValueError, match="mark"):

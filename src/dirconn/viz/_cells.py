@@ -34,6 +34,9 @@ STAR_FONTSIZE = 10.0
 STAR_DROP = 0.12  # a centred "*" sits high in its line box; lower it so it looks centred
 DOT_SIZE = 6.0  # points squared
 FADE_ALPHA = 0.6
+FADE_ZORDER = 1.0  # above the matrix image (zorder 0), below text and marks
+TEXT_ZORDER = 3.0
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])  # luminance weights, applied to the RGB
 MARKS: tuple[str, ...] = ("star", "dot", "fade", "none")
 
 
@@ -135,8 +138,8 @@ def ink(rgba: Any) -> str:
         ``"white"`` when the relative luminance ``0.2126 R + 0.7152 G + 0.0722 B`` is below 0.5,
         otherwise the near-black ``"0.1"``.
     """
-    r, g, b = (float(c) for c in tuple(rgba)[:3])
-    return "white" if 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5 else "0.1"
+    rgb = np.asarray(tuple(rgba)[:3], dtype=float)
+    return "white" if float(rgb @ LUMINANCE) < 0.5 else "0.1"
 
 
 def resolve_significance(significance: Any) -> tuple[np.ndarray, str]:
@@ -185,15 +188,16 @@ def draw_cells(
 ) -> None:
     """Write numbers and significance marks on a matrix drawn with ``imshow``.
 
-    Cell ``(i, j)`` is centred at ``x = j``, ``y = i``. Each number and mark takes the colour
-    :func:`ink` chooses for its cell; undefined (NaN) cells get neither.
+    Cell ``(i, j)`` is centred at ``x = j``, ``y = i`` (the default extent of ``imshow``). Each
+    number and mark takes the colour :func:`ink` chooses for its cell; undefined cells
+    (non-finite or masked) get neither.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
         The axes holding the image.
-    matrix : ndarray
-        The values shown, shape ``(n_rows, n_cols)``; NaN marks undefined cells.
+    matrix : ndarray or masked array
+        The values shown, shape ``(n_rows, n_cols)``; NaN, ±inf and masked entries are undefined.
     cmap, norm : matplotlib colormap and normalisation
         The ones the image was drawn with, so the ink matches the cell colour.
     numbers : bool
@@ -203,47 +207,65 @@ def draw_cells(
     mark : {"star", "dot", "fade", "none"}
         ``"star"`` puts one ``*`` at the upper right of the number (anchored to the number, so
         it never overlaps however long the number is) or, without numbers, in the cell centre.
-        ``"dot"`` puts a small dot in the centre. ``"fade"`` covers the non-significant defined
-        cells with white at alpha 0.6 (see :data:`FADE_LEGEND`); a number in a faded cell takes
-        the ink of the faded colour.
+        ``"dot"`` puts a small dot in the centre. ``"fade"`` lays one image over the matrix
+        that is white at alpha 0.6 on the non-significant defined cells and transparent
+        elsewhere (see :data:`FADE_LEGEND`); numbers stay above it, and a number in a faded cell
+        takes the ink of the faded colour.
     """
     if mark not in MARKS:
         raise ValueError(f"mark must be one of {MARKS}, got {mark!r}.")
-    values = np.asarray(matrix, dtype=float)
+    values = np.asarray(np.ma.filled(np.ma.asarray(matrix, dtype=float), np.nan), dtype=float)
     if values.ndim != 2:
         raise ValueError(f"matrix must be two-dimensional, got shape {values.shape}.")
-    defined = ~np.isnan(values)
+    defined = np.isfinite(values)
     if significant is None:
         mark = "none"
         hit = np.zeros(values.shape, dtype=bool)
     else:
-        hit = np.asarray(significant, dtype=bool)
+        hit = np.asarray(significant)
+        if hit.dtype != bool:
+            raise TypeError(f"significant must be a boolean mask, got {hit.dtype}.")
         if hit.shape != values.shape:
             raise ValueError(
                 f"significant has shape {hit.shape}, the matrix has shape {values.shape}."
             )
         hit = hit & defined
+    if not numbers and mark == "none":
+        return
 
-    from matplotlib.patches import Rectangle
+    colours = np.asarray(cmap(norm(values)), dtype=float).reshape(*values.shape, 4)
+    if mark == "fade":
+        faded = defined & ~hit
+        overlay = np.ones((*values.shape, 4))
+        overlay[..., 3] = np.where(faded, FADE_ALPHA, 0.0)
+        n_rows, n_cols = values.shape
+        ax.imshow(
+            overlay,
+            interpolation="nearest",
+            extent=(-0.5, n_cols - 0.5, n_rows - 0.5, -0.5),
+            aspect=ax.get_aspect(),
+            zorder=FADE_ZORDER,
+        )
+        colours[faded, :3] = (1.0 - FADE_ALPHA) * colours[faded, :3] + FADE_ALPHA
+    luminance = colours[..., :3] @ LUMINANCE
+    inks = np.where(luminance < 0.5, "white", "0.1")
 
-    dots: list[tuple[int, int, str]] = []
-    for i, j in zip(*np.nonzero(defined), strict=True):
-        colour = np.asarray(cmap(norm(values[i, j])), dtype=float)
-        faded = mark == "fade" and not hit[i, j]
-        if faded:
-            ax.add_patch(
-                Rectangle(
-                    (j - 0.5, i - 0.5),
-                    1.0,
-                    1.0,
-                    facecolor="white",
-                    edgecolor="none",
-                    linewidth=0.0,
-                    alpha=FADE_ALPHA,
-                )
+    if mark == "dot":
+        rows, cols = np.nonzero(hit)
+        if rows.size:
+            size = DOT_SIZE * min(1.0, 30.0 / max(values.shape))
+            ax.scatter(
+                cols,
+                rows,
+                s=size,
+                marker="o",
+                color=list(inks[rows, cols]),
+                linewidths=0.0,
+                zorder=TEXT_ZORDER,
             )
-            colour[:3] = (1.0 - FADE_ALPHA) * colour[:3] + FADE_ALPHA
-        colour_ink = ink(colour)
+    cells = defined if numbers else (hit if mark == "star" else np.zeros_like(hit))
+    for i, j in zip(*np.nonzero(cells), strict=True):
+        colour_ink = str(inks[i, j])
         label = None
         if numbers:
             label = ax.text(
@@ -254,31 +276,26 @@ def draw_cells(
                 va="center",
                 fontsize=NUMBER_FONTSIZE,
                 color=colour_ink,
+                zorder=TEXT_ZORDER,
             )
-        if not hit[i, j]:
+        if mark != "star" or not hit[i, j]:
             continue
-        if mark == "star":
-            star = {
-                "fontsize": STAR_FONTSIZE,
-                "fontweight": "bold",
-                "color": colour_ink,
-                "va": "center",
-            }
-            if label is not None:
-                ax.annotate(
-                    "*",
-                    xy=(1, 1),
-                    xycoords=label,
-                    xytext=(0.5, -1),
-                    textcoords="offset points",
-                    ha="left",
-                    **star,
-                )
-            else:
-                ax.text(j, i + STAR_DROP, "*", ha="center", **star)
-        elif mark == "dot":
-            dots.append((j, i, colour_ink))
-    if dots:
-        size = DOT_SIZE * min(1.0, 30.0 / max(values.shape))
-        xs, ys, colours = zip(*dots, strict=True)
-        ax.scatter(xs, ys, s=size, marker="o", color=list(colours), linewidths=0.0, zorder=3)
+        star = {
+            "fontsize": STAR_FONTSIZE,
+            "fontweight": "bold",
+            "color": colour_ink,
+            "va": "center",
+            "zorder": TEXT_ZORDER,
+        }
+        if label is not None:
+            ax.annotate(
+                "*",
+                xy=(1, 1),
+                xycoords=label,
+                xytext=(0.5, -1),
+                textcoords="offset points",
+                ha="left",
+                **star,
+            )
+        else:
+            ax.text(j, i + STAR_DROP, "*", ha="center", **star)
