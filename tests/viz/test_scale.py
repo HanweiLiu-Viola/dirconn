@@ -1,8 +1,12 @@
+import dataclasses
 import math
+import warnings
 
 import numpy as np
 import pytest
 
+from dirconn import DTF, DirconnWarning, TimeSeries
+from dirconn.viz import _scale
 from dirconn.viz._scale import Scale, grid_scale, value_range
 
 INF = math.inf
@@ -152,9 +156,9 @@ def test_degenerate_range_of_all_zero_values_becomes_zero_to_one():
     assert scale == Scale(vmin=0.0, vmax=1.0, cmap="Reds", extend="neither", signed=False)
 
 
-def test_degenerate_vmax_override_is_widened():
-    scale = grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=0.5, vmax=0.5)
-    assert (scale.vmin, scale.vmax) == (0.5, 1.5)
+def test_degenerate_p95_without_user_vmin_is_widened():
+    scale = grid_scale(np.zeros(5), (0.0, INF), vmax="p95")
+    assert (scale.vmin, scale.vmax) == (0.0, 1.0)
 
 
 def test_no_defined_value_gives_a_usable_scale():
@@ -193,3 +197,202 @@ def test_value_range_of_registered_methods(method, expected):
 
 def test_value_range_of_an_unknown_name_is_none():
     assert value_range("nope") is None
+
+
+# --- Fix round 1 -------------------------------------------------------------------------------
+
+SFREQ = 100.0
+
+
+@pytest.fixture(scope="module")
+def dtf_result():
+    """A cheap real DTF fit: three nodes, short white-noise data."""
+    rng = np.random.default_rng(0)
+    data = TimeSeries.from_array(rng.standard_normal((3, 600)), SFREQ, names=["A", "B", "C"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DirconnWarning)
+        return DTF(order=2).fit(data)
+
+
+def test_scale_range_of_a_fitted_dtf_is_its_theoretical_range(dtf_result):
+    assert _scale.scale_range(dtf_result) == (0.0, 1.0)
+
+
+def test_scale_range_of_a_net_direction_is_none(dtf_result):
+    assert _scale.scale_range(dtf_result.net_direction()) is None
+
+
+def test_scale_range_of_a_peak_frequency_is_none(dtf_result):
+    assert _scale.scale_range(dtf_result.reduce_freq((5.0, 20.0), how="peak_freq")) is None
+
+
+@pytest.mark.parametrize("how", ["mean", "median", "max"])
+def test_scale_range_of_a_band_reduction_keeps_the_range(dtf_result, how):
+    assert _scale.scale_range(dtf_result.reduce_freq((5.0, 20.0), how=how)) == (0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"op": "abs"},
+        {"step": "prepare", "generator": "phase_randomise"},
+        {"step": "exclude_freqs", "ranges": [[49.0, 51.0]]},
+        {"step": "shared_order_selection", "criterion": "bic"},
+        {"op": "reduce_time", "segments": [[0.0, 1.0]], "how": "min"},
+    ],
+)
+def test_scale_range_after_range_keeping_steps(dtf_result, step):
+    conn = dtf_result.with_provenance(dtf_result.provenance.with_step(step))
+    assert _scale.scale_range(conn) == (0.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"op": "reduce_freq", "band": [5.0, 20.0], "how": "sum"},
+        {"op": "reduce_time", "segments": [[0.0, 1.0]], "how": "peak_time"},
+        {"step": "baseline_normalise", "how": "ratio"},
+        {"op": "time_reversal_asymmetry"},
+        {"op": "something_new"},
+        {},
+    ],
+)
+def test_scale_range_after_any_other_step_is_none(dtf_result, step):
+    conn = dtf_result.with_provenance(dtf_result.provenance.with_step(step))
+    assert _scale.scale_range(conn) is None
+
+
+def test_scale_range_stops_at_the_first_range_changing_step(dtf_result):
+    conn = dtf_result.net_direction()
+    conn = conn.with_provenance(conn.provenance.with_step({"op": "abs"}))
+    assert _scale.scale_range(conn) is None
+
+
+def test_scale_range_of_an_unknown_method_is_none(dtf_result):
+    prov = dataclasses.replace(dtf_result.provenance, method="ground_truth")
+    assert _scale.scale_range(dtf_result.with_provenance(prov)) is None
+
+
+def test_scale_range_without_provenance_is_none():
+    assert _scale.scale_range(object()) is None
+
+
+def test_value_range_finds_a_user_subclass():
+    from dirconn.methods.base import Estimator, MethodInfo
+
+    @dataclasses.dataclass(frozen=True)
+    class ScaleTestCustom(Estimator):
+        info = MethodInfo(
+            name="scale_test_custom", backend="test", directed=True, value_range=(0.0, 5.0)
+        )
+
+        def _fit(self, data):  # pragma: no cover - never fitted
+            raise NotImplementedError
+
+    assert value_range("scale_test_custom") == (0.0, 5.0)
+
+
+def test_non_positive_vmax_on_a_signed_scale_is_refused():
+    with pytest.raises(ValueError, match="vmax"):
+        grid_scale(np.array([-0.1, 0.2]), (-1.0, 1.0), vmax=0.0)
+    with pytest.raises(ValueError, match="vmax"):
+        grid_scale(np.array([-0.1, 0.2]), (-INF, INF), vmax=-0.3)
+
+
+def test_vmax_not_above_vmin_on_a_non_negative_scale_is_refused():
+    with pytest.raises(ValueError, match="vmax"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=0.5, vmax=0.5)
+    with pytest.raises(ValueError, match="vmax"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=0.0)
+
+
+def test_vmin_above_the_default_maximum_is_refused():
+    with pytest.raises(ValueError, match="vmax"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=2.0)
+
+
+def test_vmin_message_names_the_theoretical_half_range():
+    with pytest.raises(ValueError, match=r"-1\b.*theoretical range"):
+        grid_scale(np.array([-0.1, 0.2]), (-1.0, 1.0), vmin=-0.5)
+
+
+def test_vmin_message_names_the_data_maximum():
+    with pytest.raises(ValueError, match=r"-0\.2\b.*data"):
+        grid_scale(np.array([-0.1, 0.2]), (-INF, INF), vmin=-0.5)
+
+
+def test_vmin_message_names_the_user_vmax():
+    with pytest.raises(ValueError, match=r"-0\.5\b.*vmax"):
+        grid_scale(np.array([-0.1, 0.2]), (-1.0, 1.0), vmin=-0.2, vmax=0.5)
+
+
+def test_vmin_with_p95_on_a_signed_scale_is_compared_with_minus_p95():
+    defined = np.linspace(-1.0, 1.0, 201)
+    limit = float(np.percentile(np.abs(defined), 95))
+    scale = grid_scale(defined, (-INF, INF), vmin=-limit, vmax="p95")
+    assert (scale.vmin, scale.vmax) == (pytest.approx(-limit), pytest.approx(limit))
+    with pytest.raises(ValueError, match="p95"):
+        grid_scale(defined, (-INF, INF), vmin=-1.0, vmax="p95")
+
+
+def test_tiny_negatives_do_not_extend_a_non_negative_scale():
+    scale = grid_scale(np.array([-1e-12, 0.2, 0.5]), (0.0, INF))
+    assert scale.extend == "neither"
+
+
+def test_tiny_negatives_do_not_make_an_unknown_measure_signed():
+    scale = grid_scale(np.array([-1e-12, 0.2, 0.5]), None)
+    assert scale.cmap == "Reds"
+    assert not scale.signed
+    assert scale.extend == "neither"
+
+
+def test_clear_negatives_still_make_an_unknown_measure_signed():
+    scale = grid_scale(np.array([-1e-6, 0.2, 0.5]), None)
+    assert scale.signed
+
+
+def test_non_finite_values_are_ignored():
+    scale = grid_scale(np.array([np.nan, 0.2, np.inf, -np.inf, 0.4]), (0.0, INF))
+    assert scale == Scale(vmin=0.0, vmax=0.4, cmap="Reds", extend="neither", signed=False)
+    unknown = grid_scale(np.array([np.nan, -np.inf, 0.3]), None)
+    assert not unknown.signed
+
+
+def test_extend_follows_the_final_limits_after_a_user_vmax():
+    defined = np.array([0.1, 0.3, 0.6])
+    assert grid_scale(defined, (0.0, INF)).extend == "neither"
+    assert grid_scale(defined, (0.0, INF), vmax=0.4).extend == "max"
+
+
+def test_extend_follows_the_final_limits_after_p95():
+    defined = np.linspace(0.0, 1.0, 101)
+    assert grid_scale(defined, (0.0, 1.0)).extend == "neither"
+    assert grid_scale(defined, (0.0, 1.0), vmax="p95").extend == "max"
+
+
+def test_unbounded_signed_measure_with_positive_data_stays_signed():
+    scale = grid_scale(np.array([0.01, 0.05, 0.18]), (-INF, INF))
+    assert scale.cmap == "RdBu_r"
+    assert scale.signed
+    assert (scale.vmin, scale.vmax) == (pytest.approx(-0.18), pytest.approx(0.18))
+
+
+@pytest.mark.parametrize("bad", [[0.5], object(), True])
+def test_vmax_of_a_wrong_type_is_refused(bad):
+    with pytest.raises(TypeError, match="p95"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=bad)
+
+
+@pytest.mark.parametrize("bad", ["0.5", "P95", ""])
+def test_vmax_strings_other_than_p95_are_refused(bad):
+    with pytest.raises(ValueError, match="p95"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=bad)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_non_finite_user_limits_are_refused(bad):
+    with pytest.raises(ValueError, match="finite"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=bad)
+    with pytest.raises(ValueError, match="finite"):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=bad)
