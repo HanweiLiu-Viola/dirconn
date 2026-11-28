@@ -323,8 +323,8 @@ print("\n\n".join(citation.split("\n\n")[:3]))
 # the image tag and revision.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The report is a reading aid. It puts the diagnostics, the figures, the tests and the methods
 #   text of a subject in one place, so that a problem is noticed and a result can be traced to the
 #   files and settings behind it. It does not decide whether the assumptions of a method hold for
