@@ -90,24 +90,40 @@ def scale_range(conn: Any) -> tuple[float, float] | None:
     (float, float) or None
         :func:`value_range` of the method when every provenance step after the fit keeps the
         value range: a ``reduce_freq`` / ``reduce_time`` with ``how`` in mean, median, max or
-        min, ``abs``, ``prepare``, ``exclude_freqs`` or ``shared_order_selection``. ``None`` after
-        any other step (a net direction, a peak frequency, a baseline normalisation, ...), and
-        for a result without provenance or method; then sign and limits come from the data.
+        min, ``abs``, ``prepare``, ``exclude_freqs`` or ``shared_order_selection``. ``abs`` maps
+        a signed range ``(lo, hi)`` to ``(0, max(|lo|, |hi|))`` (``|imcoh|`` -> ``(0, 1)``,
+        ``|te|`` -> ``(0, inf)``) and leaves a non-negative range unchanged; later steps apply to
+        the mapped range. ``None`` after any other step (a net direction, a peak frequency, a
+        baseline normalisation, ...), and for a result without provenance or method; then sign
+        and limits come from the data.
     """
     provenance = getattr(conn, "provenance", None)
     method = getattr(provenance, "method", None)
     if not isinstance(method, str) or not method:
         return None
-    if not all(_keeps_range(step) for step in getattr(provenance, "history", ())):
+    steps = tuple(getattr(provenance, "history", ()))
+    if not all(_keeps_range(step) for step in steps):
         return None
-    return value_range(method)
+    current = value_range(method)
+    if current is None:
+        return None
+    for step in steps:
+        low, high = current
+        if _step_name(step) == "abs" and low < 0:
+            current = (0.0, max(abs(low), abs(high)))
+    return current
+
+
+def _step_name(step: Mapping[str, Any]) -> Any:
+    """Name of a provenance step, recorded under ``"op"`` or ``"step"``."""
+    return step.get("op", step.get("step"))
 
 
 def _keeps_range(step: Any) -> bool:
-    """Whether one provenance step leaves the value range of the measure unchanged."""
+    """Whether one provenance step keeps the value range (``abs`` maps it to non-negative)."""
     if not isinstance(step, Mapping):
         return False
-    name = step.get("op", step.get("step"))
+    name = _step_name(step)
     if name in _RANGE_KEEPING_REDUCTIONS:
         return step.get("how") in _RANGE_KEEPING_HOWS
     return name in _RANGE_KEEPING_STEPS

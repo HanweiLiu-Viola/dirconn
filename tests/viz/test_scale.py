@@ -268,6 +268,33 @@ def test_scale_range_stops_at_the_first_range_changing_step(dtf_result):
     assert _scale.scale_range(conn) is None
 
 
+def _as_method(conn, method, *steps):
+    """``conn`` relabelled as a result of ``method``, with ``steps`` added to its provenance."""
+    prov = dataclasses.replace(conn.provenance, method=method)
+    for step in steps:
+        prov = prov.with_step(step)
+    return conn.with_provenance(prov)
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [("imcoh", (0.0, 1.0)), ("pcmci", (0.0, 1.0)), ("te", (0.0, INF)), ("gc", (0.0, INF))],
+)
+def test_scale_range_of_abs_is_non_negative(dtf_result, method, expected):
+    assert _scale.scale_range(_as_method(dtf_result, method, {"op": "abs"})) == expected
+
+
+def test_scale_range_of_a_signed_measure_without_abs_stays_signed(dtf_result):
+    assert _scale.scale_range(_as_method(dtf_result, "imcoh")) == (-1.0, 1.0)
+
+
+def test_steps_after_abs_apply_to_the_mapped_range(dtf_result):
+    mean = {"op": "reduce_freq", "band": [5.0, 20.0], "how": "mean"}
+    peak = {"op": "reduce_freq", "band": [5.0, 20.0], "how": "peak_freq"}
+    assert _scale.scale_range(_as_method(dtf_result, "imcoh", {"op": "abs"}, mean)) == (0.0, 1.0)
+    assert _scale.scale_range(_as_method(dtf_result, "imcoh", {"op": "abs"}, peak)) is None
+
+
 def test_scale_range_of_an_unknown_method_is_none(dtf_result):
     prov = dataclasses.replace(dtf_result.provenance, method="ground_truth")
     assert _scale.scale_range(dtf_result.with_provenance(prov)) is None
