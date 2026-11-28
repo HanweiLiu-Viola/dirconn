@@ -41,8 +41,14 @@ OKABE_ITO: tuple[str, ...] = (
 #: Boundary lines between consecutive groups.
 _BOUNDARY_COLOUR = "0.3"
 _BOUNDARY_WIDTH = 0.8
-#: Gap between the matrix and a colour strip, as a fraction of the strip width.
-_GAP_FRACTION = 0.3
+_BOUNDARY_GID = "group-boundary"
+#: Colour strips: width and gap to the axes in points, so that they do not depend on the
+#: figure size or the number of nodes.
+STRIP_WIDTH_PT = 4.0
+STRIP_GAP_PT = 1.5
+_STRIP_GID = "group-strip"
+#: Space between a strip and the y tick labels, in points.
+_LABEL_CLEARANCE_PT = 2.0
 
 
 def _unique(names: Sequence[str]) -> list[str]:
@@ -148,19 +154,54 @@ def group_colours(names: Sequence[str], colours: Mapping[str, Any] | None = None
     return dict(zip(unique, OKABE_ITO, strict=False))
 
 
+def strip_extent_pt(strip_width: float = STRIP_WIDTH_PT, strip_gap: float = STRIP_GAP_PT) -> float:
+    """Return how far a colour strip reaches out from the edge of the axes, in points.
+
+    Use it to keep other things clear of the strips, for example
+    ``ax.set_title(..., pad=rcParams["axes.titlepad"] + strip_extent_pt())`` for the top strip.
+
+    Parameters
+    ----------
+    strip_width : float
+        Width of a strip in points.
+    strip_gap : float
+        Gap between the axes and a strip in points.
+
+    Returns
+    -------
+    float
+        ``strip_gap + strip_width``.
+    """
+    return strip_gap + strip_width
+
+
+def _visible(low: float, high: float, limits: tuple[float, float]) -> tuple[float, float] | None:
+    """Return the part of ``[low, high]`` inside the axis ``limits``, or None if there is none."""
+    low, high = max(low, min(limits)), min(high, max(limits))
+    return (low, high) if high > low else None
+
+
 def draw_groups(
     ax: Any,
     ordered_groups: Sequence[str],
     colours: Mapping[str, Any],
     *,
-    strip_width: float = 0.35,
+    strip_width: float = STRIP_WIDTH_PT,
+    strip_gap: float = STRIP_GAP_PT,
 ) -> None:
     """Draw group boundaries and colour strips on a square matrix drawn with ``imshow``.
 
     Cell ``(i, j)`` is centred at ``x=j``, ``y=i``. A thin line separates consecutive groups across
-    the whole matrix, horizontally and vertically. A strip outside the matrix along the left
-    (rows) and along the top (columns) is coloured by group. The y tick labels are moved left of
-    the strip; the x tick labels stay below the matrix. The view limits are not changed.
+    the whole matrix, horizontally and vertically. A strip outside the axes along the left (rows)
+    and along the top (columns) is coloured by group; with ``origin="lower"`` the top strip is
+    still drawn along the top edge. The strips have a fixed width and gap in points, so they look
+    the same at any figure size and number of nodes. Only the rows and columns inside the axis
+    limits at the time of the call get a strip segment.
+
+    The y tick marks are removed (the strip marks the rows) and the y tick labels are padded by a
+    constant, so they sit left of the strip at any figure size; the x tick labels stay below the
+    matrix. The view limits are not changed. A title above the matrix needs extra room for the
+    top strip: see :func:`strip_extent_pt`.
 
     Parameters
     ----------
@@ -171,7 +212,9 @@ def draw_groups(
     colours : mapping of str to colour
         Colour of each group, for example from :func:`group_colours`.
     strip_width : float
-        Width of a strip in cells.
+        Width of a strip in points.
+    strip_gap : float
+        Gap between the axes and a strip in points.
 
     Raises
     ------
@@ -179,7 +222,7 @@ def draw_groups(
         If a group has no colour.
     """
     from matplotlib.lines import Line2D
-    from matplotlib.patches import Rectangle
+    from matplotlib.transforms import blended_transform_factory, offset_copy
 
     missing = [name for name in _unique(ordered_groups) if name not in colours]
     if missing:
@@ -193,39 +236,45 @@ def draw_groups(
     for _, start, _ in spans[1:]:
         edge = start - 0.5
         for xdata, ydata in (([low, high], [edge, edge]), ([edge, edge], [low, high])):
-            ax.add_line(Line2D(xdata, ydata, color=_BOUNDARY_COLOUR, linewidth=_BOUNDARY_WIDTH))
+            line = Line2D(xdata, ydata, color=_BOUNDARY_COLOUR, linewidth=_BOUNDARY_WIDTH)
+            line.set_gid(_BOUNDARY_GID)
+            ax.add_line(line)
 
-    gap = _GAP_FRACTION * strip_width
-    left_x = low - gap - strip_width
-    # Row 0 on top (the imshow default) puts the top edge at y = -0.5; otherwise at y = n - 0.5.
-    top_y = low - gap - strip_width if ylim[0] > ylim[1] else high + gap
+    # Each segment is a line as thick as the strip, centred a fixed number of points outside the
+    # left (x = 0) or top (y = 1) edge of the axes; along the strip it follows the data.
+    centre = strip_gap + strip_width / 2
+    figure = ax.figure
+    left = offset_copy(
+        blended_transform_factory(ax.transAxes, ax.transData), figure, x=-centre, units="points"
+    )
+    top = offset_copy(
+        blended_transform_factory(ax.transData, ax.transAxes), figure, y=centre, units="points"
+    )
     for name, start, stop in spans:
-        colour = colours[name]
-        for xy, width, height in (
-            ((left_x, start - 0.5), strip_width, stop - start),
-            ((start - 0.5, top_y), stop - start, strip_width),
-        ):
-            ax.add_patch(Rectangle(xy, width, height, facecolor=colour, linewidth=0, clip_on=False))
+        segments = (
+            (left, [0, 0], _visible(start - 0.5, stop - 0.5, ylim)),
+            (top, [1, 1], _visible(start - 0.5, stop - 0.5, xlim)),
+        )
+        for transform, across, along in segments:
+            if along is None:
+                continue
+            xdata, ydata = (across, list(along)) if transform is left else (list(along), across)
+            line = Line2D(
+                xdata,
+                ydata,
+                transform=transform,
+                color=colours[name],
+                linewidth=strip_width,
+                solid_capstyle="butt",
+                clip_on=False,
+            )
+            line.set_gid(_STRIP_GID)
+            ax.add_line(line)
 
     ax.set_xlim(xlim)
     ax.set_ylim(ylim)
-    _clear_strip(ax, left_x)
-
-
-def _clear_strip(ax: Any, left_x: float) -> None:
-    """Pad the y tick labels so that they end left of ``left_x`` (data units).
-
-    The pad is computed after a layout pass. A later layout pass only shrinks the axes to make
-    room for the wider labels, which shrinks the strip on screen, so the labels stay clear of it.
-    """
-    from matplotlib import rcParams
-
-    figure = ax.figure
-    figure.draw_without_rendering()
-    spine_x = ax.get_window_extent().x0
-    strip_x = ax.transData.transform((left_x, 0.0))[0]
-    extent_points = max(spine_x - strip_x, 0.0) * 72.0 / figure.dpi
-    ax.tick_params(axis="y", which="both", pad=extent_points + rcParams["ytick.major.pad"])
+    pad = strip_extent_pt(strip_width, strip_gap) + _LABEL_CLEARANCE_PT
+    ax.tick_params(axis="y", which="both", length=0, pad=pad)
 
 
 def group_handles(colours: Mapping[str, Any]) -> list[Any]:

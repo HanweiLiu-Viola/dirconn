@@ -15,6 +15,7 @@ matplotlib = pytest.importorskip("matplotlib")
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.colors import to_rgba  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
 
 
@@ -106,18 +107,72 @@ class TestGroupColours:
         assert group_colours(["X", "X", "Y"]) == {"X": OKABE_ITO[0], "Y": OKABE_ITO[1]}
 
 
-def matrix_axes(groups, layout=None, labels=None):
+def matrix_axes(groups, layout=None, labels=None, origin="upper", dpi=100, fontsize=None):
     n = len(groups)
-    fig, ax = plt.subplots(layout=layout)
-    ax.imshow(np.arange(n * n, dtype=float).reshape(n, n))
+    fig, ax = plt.subplots(layout=layout, dpi=dpi)
+    ax.imshow(np.arange(n * n, dtype=float).reshape(n, n), origin=origin)
     names = labels if labels is not None else [f"node {i}" for i in range(n)]
     ax.set_xticks(range(n), names)
-    ax.set_yticks(range(n), names)
+    ax.set_yticks(range(n), names, fontsize=fontsize)
     return fig, ax
 
 
 def strips(ax):
-    return [p for p in ax.patches if isinstance(p, Rectangle)]
+    """Strip segments: patches (data-unit strips) or lines tagged as strips (point strips)."""
+    rects = [p for p in ax.patches if isinstance(p, Rectangle)]
+    return rects + [line for line in ax.lines if line.get_gid() == "group-strip"]
+
+
+def boundaries(ax):
+    return [line for line in ax.lines if line.get_gid() != "group-strip"]
+
+
+def extent(artist):
+    """Window extent in pixels, including the stroke width of a line (butt caps: across only)."""
+    fig = artist.figure
+    box = artist.get_window_extent(fig.canvas.get_renderer())
+    x0, y0, x1, y1 = box.x0, box.y0, box.x1, box.y1
+    if isinstance(artist, Line2D):
+        half = artist.get_linewidth() * fig.dpi / 72 / 2
+        if box.width < box.height:
+            x0, x1 = x0 - half, x1 + half
+        else:
+            y0, y1 = y0 - half, y1 + half
+    return x0, y0, x1, y1
+
+
+def colour(artist):
+    return artist.get_facecolor() if isinstance(artist, Rectangle) else to_rgba(artist.get_color())
+
+
+def left_strips(ax):
+    """Left strip segments, top first."""
+    edge = ax.get_window_extent().x0
+    found = [a for a in strips(ax) if extent(a)[2] <= edge + 0.5]
+    return sorted(found, key=lambda a: -extent(a)[1])
+
+
+def top_strips(ax):
+    """Top strip segments, leftmost first."""
+    edge = ax.get_window_extent().y1
+    found = [a for a in strips(ax) if extent(a)[1] >= edge - 0.5]
+    return sorted(found, key=lambda a: extent(a)[0])
+
+
+def assert_labels_clear_the_strip(fig, ax):
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    left = left_strips(ax)
+    assert left
+    strip_x0 = min(extent(a)[0] for a in left)
+    labels = [t for t in ax.get_yticklabels() if t.get_text()]
+    assert labels
+    for label in labels:
+        assert label.get_window_extent(renderer).x1 <= strip_x0
+
+
+LONG_LABELS = ["a", "long region name", "lh.precuneus", "b"]
+SPANS = [(-0.5, 1.5), (1.5, 2.5), (2.5, 3.5)]
 
 
 class TestDrawGroups:
@@ -127,7 +182,7 @@ class TestDrawGroups:
     def test_one_boundary_line_each_way_per_group_change(self):
         _, ax = matrix_axes(self.groups)
         _groups.draw_groups(ax, self.groups, self.colours)
-        lines = ax.lines
+        lines = boundaries(ax)
         assert len(lines) == 4  # two changes, horizontal and vertical
         horizontal = sorted(line.get_ydata()[0] for line in lines if np.ptp(line.get_ydata()) == 0)
         vertical = sorted(line.get_xdata()[0] for line in lines if np.ptp(line.get_xdata()) == 0)
@@ -140,14 +195,22 @@ class TestDrawGroups:
     def test_the_boundaries_cross_the_whole_matrix(self):
         _, ax = matrix_axes(self.groups)
         _groups.draw_groups(ax, self.groups, self.colours)
-        for line in ax.lines:
+        for line in boundaries(ax):
             data = line.get_xdata() if np.ptp(line.get_ydata()) == 0 else line.get_ydata()
             assert (min(data), max(data)) == (-0.5, 3.5)
 
     def test_a_single_group_has_no_boundary(self):
         _, ax = matrix_axes(["X", "X", "X"])
         _groups.draw_groups(ax, ["X", "X", "X"], {"X": "red"})
-        assert len(ax.lines) == 0
+        assert boundaries(ax) == []
+
+    def test_a_single_group_still_draws_both_strips_and_the_pad(self):
+        fig, ax = matrix_axes(["X", "X", "X"], labels=["a", "long region name", "b"])
+        _groups.draw_groups(ax, ["X", "X", "X"], {"X": "red"})
+        fig.canvas.draw()
+        assert len(left_strips(ax)) == 1
+        assert len(top_strips(ax)) == 1
+        assert_labels_clear_the_strip(fig, ax)
 
     def test_the_view_of_the_matrix_is_unchanged(self):
         _, ax = matrix_axes(self.groups)
@@ -156,52 +219,109 @@ class TestDrawGroups:
         assert (ax.get_xlim(), ax.get_ylim()) == before
 
     def test_strip_segments_on_the_left_and_on_top_in_the_group_colours(self):
-        _, ax = matrix_axes(self.groups)
-        _groups.draw_groups(ax, self.groups, self.colours)
-        rects = strips(ax)
-        assert len(rects) == 6  # three spans on each of two sides
-        left = [r for r in rects if r.get_x() + r.get_width() <= -0.5]
-        top = [r for r in rects if max(r.get_y(), r.get_y() + r.get_height()) <= -0.5]
-        assert len(left) == 3 and len(top) == 3
-        expected = [to_rgba(self.colours[g]) for g in ["X", "Y", "Z"]]
-        assert [r.get_facecolor() for r in sorted(left, key=lambda r: r.get_y())] == expected
-        assert [r.get_facecolor() for r in sorted(top, key=lambda r: r.get_x())] == expected
-        for rect in rects:
-            assert rect.get_clip_on() is False
-
-    def test_strip_segments_cover_their_groups(self):
-        _, ax = matrix_axes(self.groups)
-        _groups.draw_groups(ax, self.groups, self.colours)
-        left = sorted(
-            (r for r in strips(ax) if r.get_x() + r.get_width() <= -0.5), key=lambda r: r.get_y()
-        )
-        spans = [(r.get_y(), r.get_y() + r.get_height()) for r in left]
-        assert spans == [(-0.5, 1.5), (1.5, 2.5), (2.5, 3.5)]
-
-    @pytest.mark.parametrize("layout", [None, "constrained"])
-    @pytest.mark.parametrize("strip_width", [0.35, 1.0])
-    def test_y_tick_labels_sit_left_of_the_strip(self, layout, strip_width):
-        fig, ax = matrix_axes(
-            self.groups, layout=layout, labels=["a", "long region name", "lh.precuneus", "b"]
-        )
-        _groups.draw_groups(ax, self.groups, self.colours, strip_width=strip_width)
-        fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
-        left = [r for r in strips(ax) if r.get_x() + r.get_width() <= -0.5]
-        strip_x0 = min(r.get_window_extent(renderer).x0 for r in left)
-        labels = [t for t in ax.get_yticklabels() if t.get_text()]
-        assert len(labels) == 4
-        for label in labels:
-            assert label.get_window_extent(renderer).x1 <= strip_x0
-
-    def test_x_tick_labels_stay_below_the_matrix(self):
         fig, ax = matrix_axes(self.groups)
         _groups.draw_groups(ax, self.groups, self.colours)
         fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
-        bottom = ax.get_window_extent(renderer).y0
-        for label in ax.get_xticklabels():
-            assert label.get_window_extent(renderer).y1 <= bottom
+        assert len(strips(ax)) == 6  # three spans on each of two sides
+        expected = [to_rgba(self.colours[g]) for g in ["X", "Y", "Z"]]
+        assert [colour(a) for a in left_strips(ax)] == expected  # top row first
+        assert [colour(a) for a in top_strips(ax)] == expected  # first column first
+        for artist in strips(ax):
+            assert artist.get_clip_on() is False
+
+    def test_strip_segments_cover_their_groups(self):
+        fig, ax = matrix_axes(self.groups)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        to_pixels = ax.transData.transform
+        rows = [sorted(to_pixels([(0, a), (0, b)])[:, 1]) for a, b in SPANS]
+        drawn = [[extent(a)[1], extent(a)[3]] for a in left_strips(ax)]
+        np.testing.assert_allclose(drawn, rows, atol=0.5)
+        columns = [sorted(to_pixels([(a, 0), (b, 0)])[:, 0]) for a, b in SPANS]
+        drawn = [[extent(a)[0], extent(a)[2]] for a in top_strips(ax)]
+        np.testing.assert_allclose(drawn, columns, atol=0.5)
+
+    @pytest.mark.parametrize("layout", [None, "constrained"])
+    @pytest.mark.parametrize("dpi", [72, 200])
+    @pytest.mark.parametrize("fontsize", [None, 16])
+    def test_y_tick_labels_sit_left_of_the_strip(self, layout, dpi, fontsize):
+        fig, ax = matrix_axes(
+            self.groups, layout=layout, labels=LONG_LABELS, dpi=dpi, fontsize=fontsize
+        )
+        _groups.draw_groups(ax, self.groups, self.colours)
+        assert_labels_clear_the_strip(fig, ax)
+
+    @pytest.mark.parametrize("layout", [None, "constrained"])
+    def test_a_wider_strip_is_still_cleared(self, layout):
+        fig, ax = matrix_axes(self.groups, layout=layout, labels=LONG_LABELS)
+        _groups.draw_groups(ax, self.groups, self.colours, strip_width=12.0)
+        assert_labels_clear_the_strip(fig, ax)
+
+    @pytest.mark.parametrize("layout", [None, "constrained"])
+    def test_y_tick_labels_clear_the_strip_after_the_figure_is_resized(self, layout):
+        fig, ax = matrix_axes(self.groups, layout=layout, labels=LONG_LABELS)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        fig.set_size_inches(12, 10)
+        assert_labels_clear_the_strip(fig, ax)
+
+    def test_the_strip_thickness_on_screen_does_not_depend_on_the_number_of_nodes(self):
+        widths = []
+        for n in (6, 60):
+            groups = ["X"] * (n // 2) + ["Y"] * (n - n // 2)
+            fig, ax = matrix_axes(groups)
+            _groups.draw_groups(ax, groups, {"X": "red", "Y": "blue"})
+            fig.canvas.draw()
+            x0, _, x1, _ = extent(left_strips(ax)[0])
+            widths.append(x1 - x0)
+        assert widths[0] == pytest.approx(widths[1], abs=0.5)
+
+    def test_strip_extent_is_gap_plus_width_in_points(self):
+        assert _groups.strip_extent_pt(strip_width=4.0, strip_gap=1.5) == pytest.approx(5.5)
+        assert _groups.strip_extent_pt() == pytest.approx(
+            _groups.STRIP_WIDTH_PT + _groups.STRIP_GAP_PT
+        )
+
+    def test_the_top_strip_reaches_strip_extent_above_the_matrix(self):
+        fig, ax = matrix_axes(self.groups, dpi=100)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        reach = max(extent(a)[3] for a in top_strips(ax)) - ax.get_window_extent().y1
+        assert reach == pytest.approx(_groups.strip_extent_pt() * 100 / 72, abs=0.5)
+
+    def test_origin_lower_puts_the_top_strip_above_the_matrix(self):
+        fig, ax = matrix_axes(self.groups, origin="lower")
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        image_top = ax.images[0].get_window_extent(fig.canvas.get_renderer()).y1
+        top = top_strips(ax)
+        assert len(top) == 3
+        for artist in top:
+            assert extent(artist)[1] >= image_top - 0.5
+        # row 0 is at the bottom now: the left strip lists the groups bottom to top
+        expected = [to_rgba(self.colours[g]) for g in ["Z", "Y", "X"]]
+        assert [colour(a) for a in left_strips(ax)] == expected
+
+    def test_rows_outside_the_view_get_no_strip(self):
+        fig, ax = matrix_axes(self.groups)
+        ax.set_ylim(1.5, -0.5)  # only rows 0 and 1 (group X) are shown
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        left = left_strips(ax)
+        assert [colour(a) for a in left] == [to_rgba(self.colours["X"])]
+        box = ax.get_window_extent()
+        _, y0, _, y1 = extent(left[0])
+        assert y0 >= box.y0 - 0.5 and y1 <= box.y1 + 0.5
+        assert len(top_strips(ax)) == 3  # all columns are still shown
+
+    def test_y_tick_marks_do_not_reach_the_strip(self):
+        groups = ["X"] * 30 + ["Y"] * 30
+        fig, ax = matrix_axes(groups)
+        _groups.draw_groups(ax, groups, {"X": "red", "Y": "blue"})
+        fig.canvas.draw()
+        tick_px = ax.yaxis.get_major_ticks()[0].tick1line.get_markersize() * fig.dpi / 72
+        strip_x1 = max(extent(a)[2] for a in left_strips(ax))
+        assert tick_px <= ax.get_window_extent().x0 - strip_x1 + 1e-6
 
     def test_a_group_without_a_colour_is_an_error(self):
         _, ax = matrix_axes(self.groups)
