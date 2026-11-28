@@ -58,7 +58,7 @@ jobs:
           path: subjects
           key: fsaverage-mne-v1
       - name: Fetch fsaverage
-        run: python -c "import mne; mne.datasets.fetch_fsaverage(subjects_dir='subjects', verbose=True)"
+        run: python -c "import mne, pathlib; mne.datasets.fetch_fsaverage(subjects_dir=pathlib.Path('subjects'), verbose=True)"
       - name: Render under Xvfb
         if: matrix.backend == 'xvfb'
         run: xvfb-run -a -s "-screen 0 1280x1024x24" pytest -v -s prototypes/brain3d/test_render.py -p no:cacheprovider
