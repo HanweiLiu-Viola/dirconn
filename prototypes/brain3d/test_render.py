@@ -28,15 +28,39 @@ COLOURS = ["#cd3e4e", "#4682b4", "#cd3e4e", "#9a9a9a"]
 def check_and_save(images, window_class, name):
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"render window class: {window_class}")
+    stats = {view: summary(image) for view, image in images.items()}
+    for view, image in images.items():  # save every view before any assertion
+        print(f"{name} {view}: {image.shape}, drawn {stats[view][0]:.3f}, "
+              f"red {stats[view][1]:.4f}")
+        matplotlib.image.imsave(OUT / f"{name}_{view}.png", image[..., :3].astype(np.uint8))
     for view, image in images.items():
         assert image.ndim == 3 and image.shape[0] > 100 and image.shape[1] > 100
-        rgb = image[..., :3].astype(int)
-        drawn = (rgb < 245).any(axis=2).mean()
-        reddish = ((rgb[..., 0] - rgb[..., 2]) > 60).mean()
-        print(f"{name} {view}: {image.shape}, drawn {drawn:.3f}, red {reddish:.4f}")
-        matplotlib.image.imsave(OUT / f"{name}_{view}.png", image[..., :3].astype(np.uint8))
-        assert drawn > 0.02, f"{view}: almost nothing drawn"
-        assert reddish > 0.0005, f"{view}: no edge colour found"
+        assert stats[view][0] > 0.10, f"{view}: the brain surface is missing"
+        assert stats[view][1] > 0.0005, f"{view}: no edge colour found"
+
+
+def summary(image):
+    """Share of pixels drawn (not white) and of red pixels (edges)."""
+    rgb = image[..., :3].astype(int)
+    return (rgb < 245).any(axis=2).mean(), ((rgb[..., 0] - rgb[..., 2]) > 60).mean()
+
+
+@pytest.mark.parametrize("peeling", [True, False], ids=["peeling", "no-peeling"])
+@pytest.mark.parametrize("opacity", [0.13, 1.0], ids=["translucent", "opaque"])
+@pytest.mark.parametrize("silhouettes", [True, False], ids=["outlines", "no-outlines"])
+def test_diagnose_settings(peeling, opacity, silhouettes):
+    """Not a check: records which settings draw the surface on this backend."""
+    brain = pv.ParametricEllipsoid(68, 85, 60).translate((0, -18, 15))
+    xyz = np.array([[-8.0, -55, 40], [-40, -25, 50], [-15, 30, 50], [-12, -14, -7]])
+    images, window_class = scene.render_scene(
+        [brain], xyz, COLOURS, EDGES, directed=True, cmap=RED_HALF,
+        norm=mpl.colors.Normalize(0, 1), view_names=["left"], depth_peeling=peeling,
+        brain_opacity=opacity, silhouettes=silhouettes)
+    drawn, red = summary(images["left"])
+    tag = f"{'peel' if peeling else 'nopeel'}_{opacity}_{'sil' if silhouettes else 'nosil'}"
+    print(f"DIAG {window_class} {tag}: drawn {drawn:.3f}, red {red:.4f}")
+    OUT.mkdir(parents=True, exist_ok=True)
+    matplotlib.image.imsave(OUT / f"diag_{tag}.png", images["left"][..., :3].astype(np.uint8))
 
 
 def test_synthetic_scene_renders():
