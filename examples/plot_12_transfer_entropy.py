@@ -36,25 +36,23 @@ print(f"dirconn {dirconn.__version__}, numpy {np.__version__}")
 
 SFREQ = 100.0
 N_TIMES = 2000 if QUICK else 5000
-quadratic, truth = dirconn.coupled_nonlinear(N_TIMES, sfreq=SFREQ, seed=SEED, coupling="quadratic")
+quadratic, _ = dirconn.coupled_nonlinear(N_TIMES, sfreq=SFREQ, seed=SEED, coupling="quadratic")
 linear, _ = dirconn.coupled_nonlinear(N_TIMES, sfreq=SFREQ, seed=SEED, coupling="linear")
 
 # %%
 # Granger causality and transfer entropy side by side
 # ---------------------------------------------------
-# Both are in nats and drawn on the same colour scale (each panel on its own scale would make the
-# largest Granger value look strong, however small it is). On the quadratic coupling Granger
-# causality from X to Y is about zero; transfer entropy is not:
+# The only true connection is X -> Y. Both measures are in nats, but dirconn draws different
+# measures with separate colour bars, so each panel has its own scale: compare the numbers in the
+# cells, not the colours. The Granger panel stops below 0.001, so its darkest cell is still next
+# to nothing. Transfer entropy is drawn on a scale centred on zero, because the nearest-neighbour
+# estimate can be negative. On the quadratic coupling Granger causality from X to Y is about zero;
+# transfer entropy shows X -> Y strongly, and none of the five uncoupled pairs comes close:
 gc_quadratic = GC(order="bic", check_order_stability=False).fit(quadratic)
 te_quadratic = TE(mode="pairwise").fit(quadratic)
-fig, axes = plt.subplots(1, 3, figsize=(13.5, 4.2), layout="constrained")
-truth.plot(ax=axes[0], colorbar=False)
-axes[0].set_title("truth")
-scale = float(np.nanmax(te_quadratic.values))
-gc_quadratic.plot(ax=axes[1], vmax=scale)
-axes[1].set_title("Granger causality")
-te_quadratic.plot(ax=axes[2], vmax=scale)
-axes[2].set_title("transfer entropy")
+fig, axes = plt.subplots(1, 2, figsize=(10.0, 4.2), layout="constrained")
+gc_quadratic.plot(ax=axes[0])
+te_quadratic.plot(ax=axes[1])
 print(f"quadratic coupling, X -> Y: GC {gc_quadratic.values[0, 1, 0, 0]:.4f}")
 print(f"quadratic coupling, X -> Y: TE {te_quadratic.values[0, 1, 0, 0]:.4f}")
 

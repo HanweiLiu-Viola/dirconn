@@ -81,9 +81,8 @@ print(data)
 # ``sim.truth`` is a ``Connectivity`` too: 1 where a region drives another, 0 elsewhere, and an empty
 # diagonal (a region does not influence itself in this sense). In every matrix of dirconn
 # **row i is the source and column j is the target**: the cell in row ``cuneus-rh`` and column
-# ``precuneus-rh`` answers "how much does the first region influence the second?".
-ax = sim.truth.plot()
-ax.set_title("truth")
+# ``precuneus-rh`` answers "how much does the first region influence the second?". The truth is
+# drawn below, next to the estimate.
 
 # %%
 # Estimate with Granger causality
@@ -102,16 +101,17 @@ table = pd.DataFrame(result.values[:, :, 0, 0], index=result.source, columns=res
 print(table.round(3))
 
 # %%
-# sphinx_gallery_thumbnail_number = 2
 left, right = result.plot(kind="truth_comparison", truth=sim.truth)
-left.figure.suptitle("the truth we simulated, and what Granger causality found")
 
 # %%
-# Each panel has its own colour scale: the truth runs from 0 to 1, the estimate from 0 to its largest
-# value. The two real influences stand out against the other cells. The value is in nats and has no
-# upper limit of 1: it can only be compared between cells of the same result, not read as a
-# probability. Note also that the matrix is not symmetric: the influence of the first region on the
-# second is a different number from the influence of the second on the first.
+# The truth (left) is drawn in two colours: dark grey for a true connection, white for none. The
+# estimate (right) writes its value in each cell, and its colour bar runs from 0 to its largest
+# value; the diagonal is light grey in both, because a region's influence on itself is not drawn.
+# Both true connections are the two largest values of the estimate, and none of the four other
+# cells stands out: they stay below 0.01. The value is in nats and has no upper limit of 1: it can
+# only be compared between cells of the same result, not read as a probability. Note also that the
+# matrix is not symmetric: the influence of the first region on the second is a different number
+# from the influence of the second on the first.
 
 # %%
 # What a result remembers

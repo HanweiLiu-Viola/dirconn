@@ -50,12 +50,11 @@ data = TimeSeries.from_array(x[:, 100:], SFREQ, names=NAMES)
 # ------------------------------
 # ``tau_max`` is the largest lag tested. By default it is the order that the Bayesian information
 # criterion picks for a VAR model of all signals (as for :class:`~dirconn.GC`); here we set it, so
-# that the true lag of 4 is inside the range. The values are signed partial correlations, so the
-# negative link from C to D shows in blue:
+# that the true lag of 4 is inside the range. Each cell is the MCI partial correlation of a link at
+# the lag where it is strongest. The values are signed, so the colour scale runs from -1 (blue) to
+# 1 (red) and the negative link from C to D shows in blue:
 result = PCMCI(tau_max=6).fit(data)
-fig, ax = plt.subplots(layout="constrained")
-result.plot(ax=ax)
-ax.set_title("PCMCI: MCI partial correlation at the best lag")
+result.plot()
 lags = np.array(result.provenance.details["lag"], dtype=float)
 for source, target in ((0, 1), (0, 2), (2, 3), (1, 2)):
     print(
@@ -92,14 +91,19 @@ print(f"B -> C: PCMCI {result.values[1, 2, 0, 0]:+.4f}")
 # PCMCI's own test gives a p-value for every link and lag. :func:`dirconn.pcmci_test` reports,
 # per pair, the smallest p-value over the lags multiplied by the number of lags (a Bonferroni
 # correction over the lags: picking the best of several lags would otherwise make the p-value too
-# small). The result works with the usual correction across pairs:
+# small). The result works with the usual correction across pairs. Passed to the plot as
+# ``significance``, it marks with ``*`` the links that pass the FDR correction across pairs:
 test = dirconn.pcmci_test(PCMCI(tau_max=6), data)
 print(test.null)
+test.observed.plot(significance=test)
 significant = test.significant(method="fdr_bh")[:, :, 0, 0]
 for source in range(4):
     for target in range(4):
         if significant[source, target]:
             print(f"significant after FDR: {NAMES[source]} -> {NAMES[target]}")
+
+# %%
+# The three true links pass the correction, and no other pair does.
 
 # %%
 # The limit: what happens at zero lag

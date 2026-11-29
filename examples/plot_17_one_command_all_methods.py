@@ -187,10 +187,18 @@ print(edges.to_string(index=False))
 # %%
 # All methods against the truth
 # -----------------------------
-# For every tested method, the beta-low band (13-20 Hz; ``broadband`` for gc, which has no
-# frequency axis) of subject 01 as a matrix, true influences framed. The values of different
-# methods are on different scales and mean different things (a share of a spectrum, a variance
-# ratio, a coherence); compare where each method puts its largest values, not the numbers.
+# The true influences are precuneus -> postcentral and postcentral -> STN; the pair precuneus ->
+# STN is indirect, and superiorfrontal is not connected. For every tested method, the beta-low
+# band (13-20 Hz; ``broadband`` for gc, which has no frequency axis) of subject 01 as a matrix,
+# read from the result file (``_conn.nc``), with the decisions of the edge table marked by ``*``:
+# FDR-BH at 0.05 (the defaults of ``[statistics]``) over the 12 directed pairs of one method and
+# one band (for imcoh over its 6 pairs, because its two directions repeat one test).
+# The values of different methods are on different scales and mean different things (a share of a
+# spectrum, a variance ratio, a coherence), so every panel has its own colour bar, which names the
+# method and the band; compare where each method puts its largest values, not the numbers. imcoh
+# is signed and drawn in red and blue around zero: the two directions of a pair have the same
+# magnitude and opposite signs. Its edge table and its test use the magnitude.
+BETA_LOW = (13.0, 20.0)
 tables = {}
 for method in METHODS:
     path = unit / f"sub-01_task-rest_desc-{method}_edges.tsv"
@@ -201,29 +209,18 @@ for method in METHODS:
 
 n_cols = 4
 n_rows = int(np.ceil(len(tables) / n_cols))
-fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.2 * n_cols, 3.0 * n_rows), layout="constrained")
+fig, axes = plt.subplots(n_rows, n_cols, figsize=(4.2 * n_cols, 3.6 * n_rows), layout="constrained")
 for ax in np.ravel(axes)[len(tables) :]:
-    ax.axis("off")
+    ax.remove()
 summary = []
 for ax, (method, table) in zip(np.ravel(axes), tables.items(), strict=False):
-    matrix = np.full((len(names), len(names)), np.nan)
-    for row in table.itertuples():
-        matrix[names.index(row.source), names.index(row.target)] = row.value
-    ax.imshow(matrix, cmap=plt.get_cmap("Blues").with_extremes(bad="0.85"))  # as Connectivity.plot
-    for source, target in true_edges:
-        ax.add_patch(
-            plt.Rectangle(
-                (names.index(target) - 0.5, names.index(source) - 0.5),
-                1,
-                1,
-                fill=False,
-                lw=2,
-                edgecolor="red",
-            )
-        )
-    ax.set_title(f"{method} ({table['band'].iloc[0]})", fontsize=9)
-    ax.set_xticks(range(len(names)), [n.split("-")[0][:6] for n in names], rotation=90, fontsize=7)
-    ax.set_yticks(range(len(names)), [n.split("-")[0][:6] for n in names], fontsize=7)
+    result = dirconn.Connectivity.from_netcdf(unit / f"sub-01_task-rest_desc-{method}_conn.nc")
+    is_significant = table["significant"].astype(str).eq("True")
+    significant = np.zeros((len(result.source), len(result.target)), dtype=bool)
+    for row, flag in zip(table.itertuples(), is_significant, strict=True):
+        significant[result.source.index(row.source), result.target.index(row.target)] = flag
+    where = {"band": BETA_LOW} if result.is_frequency_resolved else {}
+    result.plot(ax=ax, significance=significant, **where)
     is_true = [(r.source, r.target) in true_edges for r in table.itertuples()]
     true_values = table["value"][is_true]
     other_values = table["value"][[not t for t in is_true]]
@@ -232,14 +229,18 @@ for ax, (method, table) in zip(np.ravel(axes), tables.items(), strict=False):
             "method": method,
             "band": table["band"].iloc[0],
             "true edges above every other pair": bool(true_values.min() > other_values.max()),
-            "significant true": int(table["significant"][is_true].astype(str).eq("True").sum()),
-            "significant other": int(
-                table["significant"][[not t for t in is_true]].astype(str).eq("True").sum()
-            ),
+            "significant true": int(is_significant[is_true].sum()),
+            "significant other": int(is_significant[[not t for t in is_true]].sum()),
         }
     )
-fig.suptitle("rows: source, columns: target; red: true influence")
 print(pd.DataFrame(summary).to_string(index=False))
+
+# %%
+# In this run the two largest values of gc, PDC, gPDC, rPDC and SSGC are the two true influences.
+# DTF puts the indirect precuneus -> STN above postcentral -> STN: it counts the flow through
+# postcentral by definition. imcoh gives the reversed directions the same magnitude, so it ranks
+# no direction. The cells marked ``*`` are true influences and other pairs among the three nodes
+# of the chain; none involves superiorfrontal.
 
 # %%
 # Diagnostics, control and provenance
@@ -277,7 +278,7 @@ print(progress[["label", "status", "seconds"]].to_string(index=False))
 #   (the indirect precuneus -> STN and reversed directions), none involving the unconnected
 #   superiorfrontal. With observation noise the best VAR of coupled signals has small real terms
 #   where the network has none, and 60 s are enough to find them (tutorial 16). imcoh gives both
-#   directions of a pair the same value, so its "significant" says coupled, not which way.
+#   directions of a pair the same magnitude, so its "significant" says coupled, not which way.
 # * The surrogate test here shuffles 5 s blocks of a 60 s record (12 blocks); with 30 s (the quick
 #   version) only 6 blocks are left to shuffle, which limits how small a p-value can get.
 # * All of these are predictive, not interventional, measures. Each result lists the

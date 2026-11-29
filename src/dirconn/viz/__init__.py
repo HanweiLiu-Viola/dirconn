@@ -2,7 +2,9 @@
 
 matplotlib is an optional dependency (extra ``plot``). It is imported when a figure is drawn, never
 when :mod:`dirconn` is imported. The plot code only reads the result: choosing a frequency, a band
-or a time point is the only selection it does, and it says which one it took in the title.
+or a time point is the only selection it does, and it says which one it took: the connectivity grid
+names the slice on its colour bar (it has no title unless one is asked for), the other figures in
+the title.
 
 :func:`plot` draws a :class:`~dirconn.Connectivity` as one of :data:`PLOT_KINDS`; the figure
 functions are in :mod:`dirconn.viz.matrices`, :mod:`dirconn.viz.spectra` and
@@ -29,7 +31,12 @@ from dirconn.viz.brain import (
     yeo_networks,
 )
 from dirconn.viz.graphs import network_graph
-from dirconn.viz.matrices import connectivity_grid, time_frequency, truth_comparison
+from dirconn.viz.matrices import (
+    connectivity_grid,
+    connectivity_grids,
+    time_frequency,
+    truth_comparison,
+)
 from dirconn.viz.spectra import directed_spectrum
 
 __all__ = [
@@ -39,6 +46,7 @@ __all__ = [
     "YEO_NETWORKS",
     "chord_diagram",
     "connectivity_grid",
+    "connectivity_grids",
     "degree_imbalance_map",
     "directed_spectrum",
     "dominant_networks",

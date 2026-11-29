@@ -148,7 +148,7 @@ Figures
 
 ``Connectivity.plot(kind=...)`` draws the result alone (matrices, spectra, panels and small graphs;
 see :meth:`dirconn.Connectivity.plot`). The functions of :mod:`dirconn.viz` need more than a result:
-a grouping of the nodes, or the cortical surface.
+several results side by side, a grouping of the nodes, or the cortical surface.
 
 .. currentmodule:: dirconn.viz
 
@@ -156,6 +156,7 @@ a grouping of the nodes, or the cortical surface.
    :toctree: generated
    :nosignatures:
 
+   connectivity_grids
    chord_diagram
    degree_imbalance_map
    group_matrix

@@ -9,7 +9,7 @@ import numpy as np
 
 from dirconn.data.result import Connectivity
 from dirconn.viz._backend import _pyplot
-from dirconn.viz.matrices import _select
+from dirconn.viz.matrices import _select, display_name
 
 
 def network_graph(
@@ -26,7 +26,9 @@ def network_graph(
 
     The edges are chosen explicitly, never by a default: ``threshold`` keeps the cells with a value
     of at least that, ``mask`` is a boolean ``(n, n)`` array. The width of an arrow grows with the
-    value. The first node is at the top and the others follow clockwise.
+    value. The first node is at the top and the others follow clockwise. The title names the
+    measure as the documentation writes it (:func:`dirconn.viz.matrices.display_name`), the
+    slice and how the edges were chosen.
     """
     if threshold is not None and mask is not None:
         raise ValueError("Choose the edges to draw with threshold or mask, not both.")
@@ -84,5 +86,5 @@ def network_graph(
     ax.set_ylim(-1.7, 1.7)
     ax.set_aspect("equal")
     ax.axis("off")
-    ax.set_title(", ".join([conn.provenance.method, *notes]))
+    ax.set_title(", ".join([display_name(conn.provenance.method), *notes]))
     return ax

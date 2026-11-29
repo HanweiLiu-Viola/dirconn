@@ -118,6 +118,31 @@ All notable changes to dirconn are listed here. The format follows
   `SimulationRecord` in a module of their own; `dirconn.io.bids` still provides them.
 - `dirconn.viz.plot(conn, kind=...)`, the dispatcher behind `Connectivity.plot`, and
   `dirconn.viz.PLOT_KINDS`.
+- `dirconn.viz.connectivity_grids`: several results side by side on one shared colour bar, one
+  short title per panel (`names`, by default the name of each measure; panels that would get the
+  same name also name the slice that sets them apart, `"DTF, 21.5 Hz"` and `"DTF, beta band"`), up
+  to three panels per row (`ncols`), the slice and grid options of `connectivity_grid` for all
+  panels and one `significance` entry per result. Results share a bar only when their theoretical
+  ranges are the same and finite (DTF and PDC: 0 to 1), or when they are the same measure with the
+  same derivation; any other combination (GC and rPDC, both 0 to inf; GC and TE) raises a
+  `ValueError`.
+- New `connectivity_grid` parameters, also taken by `Connectivity.plot`: `annotate` (the value in
+  each cell; `"auto"` up to 6 nodes), `significance` (a boolean mask, or a test result whose FDR-BH
+  mask at its own `alpha` is used and named in the legend; the slice drawn is taken from the mask
+  of the whole tested result and not corrected again, and with `band=` a mask over the whole
+  spectrum is refused), `significance_style` (`"auto"`, `"star"`, `"dot"`, `"fade"` or `"none"`),
+  `groups` (the group of every node, given by the user: rows and columns are reordered so each
+  group is contiguous, with boundary lines, colour strips and a legend), `groups_title`,
+  `group_colours` (by default the Yeo-7 colours when every group is a Yeo-7 network, else the
+  Okabe-Ito palette), `title`, `label` (replaces the colour-bar label) and `vmax="p95"` (the 95th
+  percentile of the drawn values, with an arrow on the colour bar).
+- `connectivity_grids(..., figsize=)`: the figure size in inches; by default 3.4 in per column
+  plus 1.6 in by 3.2 in per row plus 0.8 in, and 0.8 in per column plus 1.0 in wider with
+  `groups=` (for the strips and the group legend).
+- `truth_comparison` passes its other keyword arguments to `connectivity_grid` for the estimate
+  panel (`significance`, `annotate`, `vmax`, `groups`, ...); with `groups` both panels are reordered
+  and marked in the same colours.
+- Decision record 0005 on the heatmap rules.
 - `import-linter` in CI (`lint-imports`) checks the dependency direction between the subpackages.
 - Decision record 0002 on the package layout.
 - The leakage controls, a benchmark add-on (issue #9): how often time-reversed GC, imaginary
@@ -188,6 +213,55 @@ All notable changes to dirconn are listed here. The format follows
   `dirconn.viz.matrices._select`).
 - Repository directories: `scripts/` is now `tools/`, `protocols/` is now `validation/protocols/`,
   and `benchmark_results/` is now `validation/results/`. `tests/` mirrors the subpackages.
+- `connectivity_grid` chooses its colour map by the value type of the measure: `Reds` from 0 for a
+  measure that cannot be negative (was `Blues`), and `RdBu_r` centred on 0 for a measure whose
+  theoretical range includes negative values (imcoh, PSI, PCMCI, TRGC, TE), also when every drawn
+  value is positive. Before, the scale became diverging as soon as one drawn value was negative;
+  that rule now applies only to a result without a known range (a truth, a hand-made result, or
+  one derived as described next), and values below zero by less than 1e-9 times the largest
+  magnitude count as zero.
+- The colour range of `connectivity_grid` is the theoretical range of the measure when it is
+  finite at both ends (DTF, PDC, gPDC, ADTF, TPDC and WDTF: 0 to 1; imcoh and PCMCI: -1 to 1), so
+  figures of the same measure share one scale; an unbounded measure (GC, MTGC, rPDC, ...) keeps the
+  range from the data. The theoretical range is used only when every step of the result's history
+  after the fit keeps it (a band or time reduction by mean, median, max or min, `abs`, ...); after a
+  net direction, a peak frequency, a baseline normalisation or a time-reversal asymmetry the sign
+  and the limits come from the data. `abs` of a signed measure has a non-negative range (`|imcoh|`:
+  0 to 1, `Reds`). The colour bar has an arrow on each side where drawn values fall outside the
+  limits. User limits must be finite numbers, `vmax` must be positive on a diverging scale and above
+  `vmin` on a sequential one.
+- `connectivity_grid` has no title by default. The colour bar names the measure as the
+  documentation writes it (`gPDC`, `rPDC`), the steps of its history that change the value range,
+  and the slice: `"PDC, 13-20 Hz"`, `"DTF (net direction), 8-12 Hz"`. A result already reduced over
+  a band (one frequency, the band centre) drawn with `freq=` is named by its band instead of the
+  centre frequency, and one reduced over a time span (one time point, the span centre) drawn with
+  `time=` by its span: `"ADTF, 8-30 Hz, 0-32.5 s"`. An `abs` of values that could be negative is
+  named `magnitude`: of a measure with a signed range (`"imcoh (magnitude), alpha band"`), or of a
+  range that comes from the data (`"DTF (net direction, magnitude), 8-12 Hz"`, or a measure
+  without a known range); an `abs` of a measure with a known non-negative range is not named. The
+  title of `network_graph` names the slice the same way.
+- The title of `network_graph` names the measure as the documentation writes it (`"ADTF, ..."`,
+  was `"adtf, ..."`).
+- The diagonal of a `connectivity_grid` whose sources and targets are the same nodes is light grey
+  and outside the colour scale; other undefined cells are hatched and the legend says so (before,
+  both showed the same grey background).
+- Numbers, significance marks and tick labels of `connectivity_grid` follow the number of nodes,
+  never the figure size: up to 6 nodes the value in each cell (two significant digits, `<0.001`,
+  the minus sign U+2212) with a `*` beside it; 7 to 20 nodes a `*` in the cell centre and x labels
+  rotated 90 degrees; 21 to 60 a small dot and smaller tick labels; above 60 no marks and no node
+  names (the group names with `groups=`). Up to 6 nodes the x labels are rotated 90 degrees when one
+  is longer than 4 characters (before, 45 degrees). Marks are white on dark cells and near-black on
+  light ones. The legends of marks and hatched cells go under the matrix, or at the bottom of a
+  figure the function makes.
+- `truth_comparison` draws the truth in two colours (white: no connection; dark grey: a true
+  connection, any non-zero value of the slice) with a two-entry legend, no colour bar and no
+  numbers, and the estimate under the `connectivity_grid` rules; neither panel has a title (before,
+  "truth" above a 0 to 1 matrix).
+- Tutorials 01, 03, 04, 05, 07, 09, 11, 12, 13, 14, 15 and 17 follow the new rules: no titles or
+  colour limits set by hand, `connectivity_grids` where results are compared side by side,
+  significance passed as the test result, and in several tutorials the agreement with the truth
+  stated in the text (which true connections are among the largest values) instead of a truth
+  panel next to every estimate.
 
 ### Fixed
 

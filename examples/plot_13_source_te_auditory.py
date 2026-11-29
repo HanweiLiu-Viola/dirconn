@@ -374,13 +374,13 @@ for c in ("aud_l", "aud_r"):
 # -----------------------------------------------
 # Pairwise transfer entropy between all selected regions, auditory trials, average response
 # subtracted. There is no test here and none of these values is evidence: they were not
-# hypothesised, and the raw estimate is biased differently for every pair.
+# hypothesised, and the raw estimate is biased differently for every pair. Raw transfer entropy
+# can be slightly negative, so the colour scale is centred on zero: red above, blue below.
 explore_trials = auditory
 exploration = estimator.fit(induced(regions, kept, explore_trials))
 fig, ax = plt.subplots(figsize=(6.5, 5.5), layout="constrained")
 # sphinx_gallery_thumbnail_number = 2
 exploration.plot(ax=ax)
-ax.set_title("pairwise TE between the selected regions (exploratory)")
 
 # %%
 # Limitations
