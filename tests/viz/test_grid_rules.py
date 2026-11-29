@@ -15,7 +15,7 @@ from matplotlib.legend import Legend  # noqa: E402
 import dirconn.viz as viz  # noqa: E402
 from dirconn import DTF, Connectivity, DirconnWarning, Provenance, TimeSeries  # noqa: E402
 from dirconn.viz import connectivity_grid, truth_comparison  # noqa: E402
-from dirconn.viz._cells import FADE_LEGEND  # noqa: E402
+from dirconn.viz._cells import FADE_ALPHA, FADE_LEGEND  # noqa: E402
 from dirconn.viz._groups import strip_extent_pt  # noqa: E402
 
 SFREQ = 100.0
@@ -209,6 +209,61 @@ def test_the_display_name_follows_the_docs_and_unknown_names_are_kept(method, sh
     assert colourbar(ax).ax.get_ylabel() == shown
 
 
+def test_the_colour_bar_names_a_net_direction(dtf_result):
+    ax = connectivity_grid(dtf_result.net_direction(), band=(8.0, 12.0))
+    assert colourbar(ax).ax.get_ylabel() == "DTF (net direction), 8-12 Hz"
+
+
+def test_a_band_already_reduced_is_named_by_its_band_not_its_centre(dtf_result):
+    # like SurrogateTestResult.observed after reduce=(8, 30): one frequency, the band centre
+    peak = dtf_result.reduce_freq((8.0, 30.0), how="peak_freq")
+    ax = connectivity_grid(peak, freq=19.0)
+    assert colourbar(ax).ax.get_ylabel() == "DTF (peak frequency), 8-30 Hz"
+    plt.close("all")
+    mean = dtf_result.reduce_freq((8.0, 30.0))
+    assert colourbar(connectivity_grid(mean, freq=19.0)).ax.get_ylabel() == "DTF, 8-30 Hz"
+    plt.close("all")
+    alpha = dtf_result.reduce_freq("alpha")
+    ax = connectivity_grid(alpha, freq=float(alpha.freqs[0]))
+    assert colourbar(ax).ax.get_ylabel() == "DTF, alpha band"
+
+
+def test_several_derivations_are_named_in_history_order(dtf_result):
+    derived = dtf_result.net_direction().reduce_freq((8.0, 30.0), how="peak_freq")
+    ax = connectivity_grid(derived, freq=19.0)
+    assert colourbar(ax).ax.get_ylabel() == "DTF (net direction, peak frequency), 8-30 Hz"
+
+
+def test_a_peak_time_is_named():
+    times = np.array([0.0, 0.5, 1.0])
+    values = np.random.default_rng(5).uniform(0, 1, (3, 3, 1, 3))
+    peak = made(values, times=times).reduce_time((0.0, 1.0), how="peak_time")
+    ax = connectivity_grid(peak, time=0.5)
+    assert colourbar(ax).ax.get_ylabel().startswith("GC (peak time)")
+
+
+@pytest.mark.parametrize(
+    ("step", "shown"),
+    [
+        ({"step": "baseline_normalise", "how": "ratio"}, "DTF (baseline-normalised)"),
+        ({"op": "time_reversal_asymmetry"}, "DTF (time-reversal asymmetry)"),
+        ({"op": "degree_imbalance"}, "DTF (degree imbalance)"),
+        ({"op": "abs"}, "DTF"),  # keeps the range, so it is not a derivation
+        ({"op": "reduce_freq", "band": [8.0, 12.0], "how": "max"}, "DTF"),
+        ({"step": "shared_order_selection"}, "DTF"),
+    ],
+)
+def test_the_derivation_comes_from_the_steps_that_change_the_range(step, shown):
+    values = np.random.default_rng(6).uniform(0, 1, (3, 3))
+    np.fill_diagonal(values, np.nan)
+    conn = Connectivity.from_array(
+        values,
+        source=["A", "B", "C"],
+        provenance=Provenance(method="dtf", history=(step,)),
+    )
+    assert colourbar(connectivity_grid(conn)).ax.get_ylabel() == shown
+
+
 def test_label_replaces_the_colour_bar_label():
     ax = connectivity_grid(random_result(3), label="Granger, 2 s window")
     assert colourbar(ax).ax.get_ylabel() == "Granger, 2 s window"
@@ -351,6 +406,16 @@ def test_a_band_needs_a_mask_of_the_band_reduced_result():
     assert len(stars(ax)) == 1
 
 
+def test_a_band_mask_of_a_time_resolved_result_is_sliced_at_the_chosen_time():
+    conn = spectral(times=np.array([0.0, 0.5, 1.0]))
+    reduced = np.zeros((3, 3, 1, 3), dtype=bool)
+    reduced[1, 0, 0, 2] = True  # only at 1 s
+    ax = connectivity_grid(conn, band=(5.0, 15.0), time=1.0, significance=reduced)
+    assert len(stars(ax)) == 1
+    plt.close("all")
+    assert stars(connectivity_grid(conn, band=(5.0, 15.0), time=0.0, significance=reduced)) == []
+
+
 def test_a_mask_of_another_shape_names_both_shapes():
     with pytest.raises(ValueError, match=r"\(3, 4\).*\(3, 3"):
         connectivity_grid(random_result(3), significance=np.zeros((3, 4), dtype=bool))
@@ -397,6 +462,26 @@ def test_fade_says_what_faded_means():
     ax = connectivity_grid(random_result(4), significance=every_other(4), significance_style="fade")
     assert any(text.startswith(FADE_LEGEND) for text in legend_texts(ax.figure))
     assert stars(ax) == []
+
+
+def fade_swatch(fig):
+    for legend in all_legends(fig):
+        for handle, text in zip(legend.legend_handles, legend.get_texts(), strict=True):
+            if text.get_text().startswith(FADE_LEGEND):
+                return np.asarray(to_rgba(handle.get_facecolor())[:3])
+    raise AssertionError("no fade entry")
+
+
+@pytest.mark.parametrize("method", ["imcoh", "gc"])  # RdBu_r and Reds
+def test_the_fade_swatch_is_a_visibly_coloured_faded_cell(method):
+    values = np.random.default_rng(7).uniform(-1, 1, (4, 4))
+    conn = made(values if method == "imcoh" else np.abs(values), method=method)
+    ax = connectivity_grid(conn, significance=every_other(4), significance_style="fade")
+    swatch = fade_swatch(ax.figure)
+    luminance = float(swatch @ [0.2126, 0.7152, 0.0722])
+    assert luminance < 0.85, swatch  # not near-white
+    strong = np.asarray(ax.images[0].get_cmap()(0.85)[:3])
+    np.testing.assert_allclose(swatch, (1 - FADE_ALPHA) * strong + FADE_ALPHA)  # as the overlay
 
 
 # --- groups ---------------------------------------------------------------------------------
@@ -484,12 +569,43 @@ def test_panel_names_default_to_the_display_names(dtf_result):
     pdc = replace(dtf_result, provenance=replace(dtf_result.provenance, method="pdc"))
     axes = viz.connectivity_grids([dtf_result, pdc], band=(8.0, 12.0))
     assert [ax.get_title() for ax in axes] == ["DTF", "PDC"]
+    bar = [ax for ax in axes[0].figure.axes if ax not in list(axes)][0]
+    assert bar.get_ylabel() == "DTF / PDC, 8-12 Hz"  # same finite range (0, 1): one bar
+
+
+def test_grids_forward_the_colour_limits_and_map():
+    a, b = random_result(4), random_result(4, seed=3)
+    axes = viz.connectivity_grids([a, b], vmax=0.5)
+    assert [ax.images[0].get_clim() for ax in axes] == [(0.0, 0.5), (0.0, 0.5)]
+    plt.close("all")
+    axes = viz.connectivity_grids([a, b], cmap="magma")
+    assert all(ax.images[0].get_cmap().name.startswith("magma") for ax in axes)
 
 
 def test_results_with_different_ranges_cannot_share_a_bar(dtf_result):
     gc = random_result(3)
-    with pytest.raises(ValueError, match=r"dtf.*gc|gc.*dtf"):
+    with pytest.raises(ValueError, match=r"DTF.*GC|GC.*DTF"):
         viz.connectivity_grids([dtf_result, gc], band=(8.0, 12.0))
+
+
+def test_unbounded_ranges_of_different_measures_do_not_share_a_bar():
+    gc, rpdc = random_result(3, method="gc"), random_result(3, method="rpdc", seed=1)
+    with pytest.raises(ValueError, match=r"GC: \(0, inf\).*rPDC: \(0, inf\)"):
+        viz.connectivity_grids([gc, rpdc])
+
+
+def test_different_derivations_of_one_measure_do_not_share_a_bar(dtf_result):
+    net = dtf_result.net_direction().reduce_freq((8.0, 30.0))
+    peak = dtf_result.reduce_freq((8.0, 30.0), how="peak_freq")
+    with pytest.raises(ValueError, match=r"DTF \(net direction\).*DTF \(peak frequency\)"):
+        viz.connectivity_grids([net, peak], freq=19.0)
+
+
+def test_the_same_derivation_of_one_measure_shares_a_bar(dtf_result):
+    net = dtf_result.net_direction()
+    axes = viz.connectivity_grids([net, net], ["rest", "task"], band=(8.0, 12.0))
+    bar = [ax for ax in axes[0].figure.axes if ax not in list(axes)][0]
+    assert bar.get_ylabel() == "DTF (net direction), 8-12 Hz"
 
 
 def test_two_unknown_ranges_share_a_bar_only_for_the_same_measure():
@@ -623,6 +739,28 @@ def test_legends_clear_everything_on_given_axes(colorbar):
     fig, ax = plt.subplots(figsize=(7.0, 6.0))
     connectivity_grid(conn, ax=ax, significance=mask, groups=groups, colorbar=colorbar)
     check_legends_clear(fig, [ax], inside=False)  # no layout engine: nothing makes room
+
+
+@pytest.mark.parametrize("style", ["star", "fade"])  # "fade" has the longest entry
+@pytest.mark.parametrize("n", [4, 10])
+def test_legends_clear_the_colour_bar_in_a_tall_narrow_figure(n, style):
+    conn, groups, mask = legend_case(n)
+    fig, ax = plt.subplots(figsize=(4.0, 10.0))
+    connectivity_grid(
+        conn, ax=ax, significance=FakeTest(mask), significance_style=style, groups=groups
+    )
+    check_legends_clear(fig, [ax], inside=False)
+
+
+@pytest.mark.parametrize("n", [4, 10])
+def test_legends_clear_everything_in_a_figure_it_makes_resized_tall_and_narrow(n):
+    conn, groups, mask = legend_case(n)
+    ax = connectivity_grid(
+        conn, significance=FakeTest(mask), significance_style="fade", groups=groups
+    )
+    ax.figure.set_size_inches(4.0, 10.0)
+    check_legends_clear(ax.figure, [ax])
+    assert ax.get_window_extent().width > 100  # the layout did not squeeze the matrix away
 
 
 def test_legends_clear_everything_in_several_panels():

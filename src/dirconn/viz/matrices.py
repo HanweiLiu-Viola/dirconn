@@ -6,7 +6,8 @@ centred on 0 for a signed one, and the theoretical range when it is finite. Numb
 marks and tick labels depend on the number of nodes only (:mod:`dirconn.viz._cells`). Node groups
 come from the user (:mod:`dirconn.viz._groups`). The diagonal of a result whose sources and
 targets are the same nodes is light grey; cells that are not defined are hatched. There is no
-title unless one is asked for: the colour bar names the measure and the selected slice.
+title unless one is asked for: the colour bar names the measure, how it was derived (a net
+direction, a peak frequency, ...) and the selected slice.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from dirconn.viz._groups import (
     strip_extent_pt,
 )
 from dirconn.viz._groups import group_colours as _choose_group_colours
-from dirconn.viz._scale import Scale, grid_scale, scale_range
+from dirconn.viz._scale import Scale, _keeps_range, _step_name, grid_scale, scale_range
 
 #: How the shipped measures are written in the documentation; other names are shown as recorded
 #: in ``provenance.method``.
@@ -51,6 +52,18 @@ DISPLAY_NAMES: dict[str, str] = {
     "wdtf": "WDTF",
 }
 
+#: How a provenance step that changes the value range is named on the colour bar; any other such
+#: step is named by its recorded name with "_" replaced by a space.
+_STEP_LABELS: dict[str, str] = {
+    "net_direction": "net direction",
+    "baseline_normalise": "baseline-normalised",
+    "time_reversal_asymmetry": "time-reversal asymmetry",
+}
+_PEAK_LABELS: dict[tuple[str, str], str] = {
+    ("reduce_freq", "peak_freq"): "peak frequency",
+    ("reduce_time", "peak_time"): "peak time",
+}
+
 _DIAGONAL_GREY = 0.88
 _DIAGONAL_GID = "grid-diagonal"
 _DIAGONAL_ZORDER = 0.5  # above the matrix image (0), below the fade overlay (1) and the marks
@@ -66,6 +79,7 @@ _TIER_MARKS = {"star_number": "star", "star_centre": "star", "dot": "dot", "none
 _SHORT_LABEL = 4  # characters; longer x labels of a small matrix are rotated
 _LEGEND_PAD_PT = 6.0
 _LEGEND_FONTSIZE = "small"
+_SWATCH_LEVEL = 0.85  # the fade swatch shows a strong value (the upper end of a diverging map)
 
 
 def display_name(method: str) -> str:
@@ -82,6 +96,58 @@ def display_name(method: str) -> str:
         The entry of :data:`DISPLAY_NAMES`, or ``method`` itself for any other name.
     """
     return DISPLAY_NAMES.get(method, method)
+
+
+def _derivation(conn: Connectivity) -> tuple[str, ...]:
+    """Name the provenance steps that change the value range, in history order.
+
+    These are the steps :func:`dirconn.viz._scale.scale_range` does not keep: a net direction,
+    a peak frequency, a baseline normalisation, ...
+    """
+    labels: list[str] = []
+    for step in getattr(conn.provenance, "history", ()):
+        if _keeps_range(step):
+            continue
+        name = _step_name(step) if isinstance(step, Mapping) else None
+        how = step.get("how") if isinstance(step, Mapping) else None
+        if (name, how) in _PEAK_LABELS:
+            labels.append(_PEAK_LABELS[(name, how)])
+        elif name in _STEP_LABELS:
+            labels.append(_STEP_LABELS[name])
+        elif isinstance(name, str) and name:
+            labels.append(name.replace("_", " "))
+        else:
+            labels.append("unnamed step")
+    return tuple(labels)
+
+
+def _measure(conn: Connectivity) -> str:
+    """Name the measure and its derivation: ``"DTF"``, ``"DTF (net direction)"``."""
+    derivation = _derivation(conn)
+    name = display_name(conn.provenance.method)
+    return f"{name} ({', '.join(derivation)})" if derivation else name
+
+
+def _reduced_band_note(conn: Connectivity) -> str | None:
+    """Name the band a one-frequency result was reduced over (``"8-30 Hz"``, ``"alpha band"``).
+
+    ``None`` unless the frequency axis has length 1 and is the centre of the band of the last
+    ``reduce_freq`` step in the provenance.
+    """
+    if conn.freqs is None or len(conn.freqs) != 1:
+        return None
+    for step in reversed(getattr(conn.provenance, "history", ())):
+        if not isinstance(step, Mapping) or _step_name(step) != "reduce_freq":
+            continue
+        try:
+            low, high = (float(edge) for edge in step["band"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not np.isclose((low + high) / 2.0, float(conn.freqs[0])):
+            return None
+        name = step.get("band_name")
+        return f"{name} band" if isinstance(name, str) and name else f"{low:g}-{high:g} Hz"
+    return None
 
 
 def _nearest(axis: np.ndarray, value: float, name: str, unit: str) -> int:
@@ -148,7 +214,9 @@ def _pick(
         elif freq is not None:
             freq_index = _nearest(conn.freqs, float(freq), "freq", "Hz")
             values = values[:, :, freq_index : freq_index + 1, :]
-            notes.append(f"{conn.freqs[freq_index]:g} Hz")
+            # a result already reduced over a band has one frequency, the band centre: name the band
+            band_note = _reduced_band_note(conn)
+            notes.append(f"{conn.freqs[freq_index]:g} Hz" if band_note is None else band_note)
         else:
             raise ValueError(
                 "The result is frequency-resolved: choose one frequency with freq= "
@@ -306,8 +374,8 @@ def _check_options(annotate: Any, significance_style: Any) -> None:
 
 
 def _bar_label(results: Sequence[Connectivity], panels: Sequence[_Panel]) -> str:
-    """Name the measure(s) and the slice: ``"PDC, 13-20 Hz"``."""
-    names = list(dict.fromkeys(display_name(conn.provenance.method) for conn in results))
+    """Name the measure(s), the derivation and the slice: ``"DTF (net direction), 8-12 Hz"``."""
+    names = list(dict.fromkeys(_measure(conn) for conn in results))
     notes = [
         " / ".join(dict.fromkeys(position))
         for position in zip(*(panel.notes for panel in panels), strict=True)
@@ -464,8 +532,9 @@ def _draw_grid(
         mark=style if marks is not None else "none",
     )
     if marks is not None and panel.legend is not None:
-        middle = np.asarray(image.get_cmap()(0.6)[:3])
-        faded = (1.0 - FADE_ALPHA) * middle + FADE_ALPHA
+        # a strong value faded as the overlay fades it, so the swatch is coloured on every map
+        strong = np.asarray(image.get_cmap()(_SWATCH_LEVEL)[:3])
+        faded = (1.0 - FADE_ALPHA) * strong + FADE_ALPHA
         handles.append(_significance_handle(style, panel.legend, tuple(faded)))
     if panel.ordered_groups is not None and colours is not None:
         draw_groups(ax, panel.ordered_groups, colours)
@@ -479,7 +548,9 @@ def _legend_below(ax: Any, handles: Sequence[Any]) -> Any:
     """Put a legend under the x tick labels and the x axis label of ``ax``.
 
     The offset is measured in points, so it stays right when the figure is resized or the layout
-    moves the axes.
+    moves the axes. The legend is centred under the matrix; when it is wider than the matrix it
+    is aligned with the right edge of the matrix and reaches out to the left, so it never runs
+    into a colour bar or a legend on the right.
     """
     from matplotlib.transforms import ScaledTranslation
 
@@ -488,14 +559,37 @@ def _legend_below(ax: Any, handles: Sequence[Any]) -> Any:
     depth = 0.0 if axis is None else max(0.0, ax.bbox.y0 - axis.y0)
     offset = depth * 72.0 / figure.dpi + _LEGEND_PAD_PT
     transform = ax.transAxes + ScaledTranslation(0.0, -offset / 72.0, figure.dpi_scale_trans)
-    return ax.legend(
+
+    def place(loc: str, x: float) -> Any:
+        return ax.legend(
+            handles=list(handles),
+            loc=loc,
+            bbox_to_anchor=(x, 0.0),
+            bbox_transform=transform,
+            frameon=False,
+            fontsize=_LEGEND_FONTSIZE,
+            borderaxespad=0.0,
+        )
+
+    legend = place("upper center", 0.5)
+    ax.apply_aspect()  # the matrix keeps its aspect: measure the box it is drawn in
+    if legend.get_window_extent().width > ax.get_position().width * figure.bbox.width:
+        legend = place("upper right", 1.0)
+    return legend
+
+
+def _legend_outside(figure: Any, handles: Sequence[Any], ncols: int = 1) -> Any:
+    """Put a legend at the bottom of a figure with a constrained layout, which makes room for it.
+
+    Used when the function made the figure: the legend then spans the figure, below the matrix,
+    its labels and the colour bar, whatever the figure size.
+    """
+    return figure.legend(
         handles=list(handles),
-        loc="upper center",
-        bbox_to_anchor=(0.5, 0.0),
-        bbox_transform=transform,
+        loc="outside lower center",
+        ncols=ncols,
         frameon=False,
         fontsize=_LEGEND_FONTSIZE,
-        borderaxespad=0.0,
     )
 
 
@@ -590,7 +684,10 @@ def connectivity_grid(
     colorbar : bool
         Add a colour bar.
     label : str, optional
-        Colour-bar label; by default the measure and the slice, for example ``"PDC, 13-20 Hz"``.
+        Colour-bar label; by default the measure, the steps of its provenance that change the
+        value range, and the slice, for example ``"PDC, 13-20 Hz"`` or ``"DTF (net direction),
+        8-12 Hz"``. A result already reduced over a band (one frequency, the band centre) is
+        named by that band.
     title : str, optional
         Title above the matrix; none by default.
     annotate : {"auto", True, False}
@@ -626,8 +723,8 @@ def connectivity_grid(
     The diagonal of a result whose sources and targets are the same nodes is light grey and out
     of the colour scale, also where the estimator defines it; other undefined cells are hatched.
     Numbers, marks and tick labels depend on the number of nodes only, never on the figure size.
-    The legends (significance, hatched cells) go under the matrix, the group legend right of the
-    colour bar.
+    The legends (significance, hatched cells) go under the matrix (at the bottom of the figure
+    when the function makes it), the group legend right of the colour bar.
     """
     _check_options(annotate, significance_style)
     panel = _prepare(conn, freq, band, time, significance, groups)
@@ -638,7 +735,8 @@ def connectivity_grid(
         else _choose_group_colours(panel.ordered_groups, group_colours)
     )
 
-    if ax is None:
+    made = ax is None
+    if made:
         _, ax = _pyplot().subplots(layout="constrained")
     drawn = _draw_grid(
         ax,
@@ -663,7 +761,10 @@ def connectivity_grid(
     if colours is not None:
         _legend_right(anchor, group_handles(colours), groups_title)
     if drawn.handles:
-        _legend_below(ax, drawn.handles)
+        if made:
+            _legend_outside(ax.figure, drawn.handles)
+        else:
+            _legend_below(ax, drawn.handles)
     return ax
 
 
@@ -673,27 +774,37 @@ def _range_text(value_range: tuple[float, float] | None) -> str:
 
 
 def _check_shared_range(results: Sequence[Connectivity]) -> tuple[float, float] | None:
-    """Return the theoretical range all results share; refuse results that do not share one."""
+    """Return the theoretical range all results share; refuse results that cannot share a bar.
+
+    Results share a colour bar when their theoretical ranges are the same and finite at both
+    ends (DTF and PDC: 0 to 1), or when they are the same measure with the same derivation (the
+    key ``(method, derivation)`` the bar label names) and the same range. An unbounded range is
+    no fixed scale: GC and rPDC, both 0 to inf, do not share a bar.
+    """
     ranges = [scale_range(conn) for conn in results]
-    methods = [conn.provenance.method for conn in results]
-    first = ranges[0]
+    keys = [(conn.provenance.method, _derivation(conn)) for conn in results]
+    first_range, first_key = ranges[0], keys[0]
+
+    def fixed(value_range: tuple[float, float] | None) -> bool:
+        return value_range is not None and all(math.isfinite(edge) for edge in value_range)
+
     shared = all(
-        value_range == first and (first is not None or method == methods[0])
-        for value_range, method in zip(ranges, methods, strict=True)
+        value_range == first_range and (fixed(value_range) or key == first_key)
+        for value_range, key in zip(ranges, keys, strict=True)
     )
     if not shared:
         listed = "; ".join(
             dict.fromkeys(
-                f"{method}: {_range_text(value_range)}"
-                for method, value_range in zip(methods, ranges, strict=True)
+                f"{_measure(conn)}: {_range_text(value_range)}"
+                for conn, value_range in zip(results, ranges, strict=True)
             )
         )
         raise ValueError(
-            "These results cannot share one colour bar: their values do not have the same "
-            f"theoretical range ({listed}). Results of measures whose range is unknown share a "
-            "bar only when they are the same measure. Draw them separately."
+            f"These results cannot share one colour bar ({listed}). Results share a bar only "
+            "when their theoretical ranges are the same and finite (DTF and PDC: 0 to 1), or when "
+            "they are the same measure with the same derivation. Draw them separately."
         )
-    return first
+    return first_range
 
 
 def connectivity_grids(
@@ -722,8 +833,10 @@ def connectivity_grids(
     Parameters
     ----------
     results : sequence of Connectivity
-        The results. Their measures must have the same theoretical value range (DTF and PDC:
-        0 to 1); results whose range is unknown share a bar only when they are the same measure.
+        The results. They share the colour bar only when their measures have the same finite
+        theoretical range (DTF and PDC: 0 to 1), or when they are the same measure with the same
+        derivation (two DTF net directions; not GC and rPDC, whose ranges are unbounded, nor a
+        net direction and a peak frequency).
     names : sequence of str, optional
         One short title per panel; by default the name of each measure.
     ncols : int, optional
@@ -816,13 +929,7 @@ groups_title, group_colours
     if colours is not None:
         _legend_right(bar.ax, group_handles(colours), groups_title)
     if handles:
-        figure.legend(
-            handles=list(handles.values()),
-            loc="outside lower center",
-            ncols=len(handles),
-            frameon=False,
-            fontsize=_LEGEND_FONTSIZE,
-        )
+        _legend_outside(figure, handles.values(), ncols=len(handles))
     out = np.empty(count, dtype=object)
     out[:] = axes
     return out
@@ -864,13 +971,39 @@ def truth_comparison(
 ) -> tuple[Any, Any]:
     """Draw the truth (left) and the estimate (right) as two matrices of the same nodes.
 
-    ``truth`` must be on the axes of ``conn``: take it from ``SimulatedData.truth_at(freqs=...,
-    times=...)``. The slice options apply to both panels. The truth is drawn in two colours: white
-    where there is no connection, dark grey where there is one (any non-zero value of the slice,
-    so with ``band=`` an edge present at any frequency of the band); it has no colour bar and no
-    numbers. The estimate follows :func:`connectivity_grid`, which receives ``kwargs``
-    (``annotate``, ``significance``, ``vmax``, ``label``, ``groups``, ...); ``groups`` orders
-    and marks both panels. Neither panel has a title.
+    Parameters
+    ----------
+    conn : Connectivity
+        The estimate. It is drawn by :func:`connectivity_grid` under the grid rules.
+    truth : Connectivity
+        The true connections, on the nodes and the frequency and time axes of ``conn``: take it
+        from ``SimulatedData.truth_at(freqs=conn.freqs, times=conn.times)``. It is drawn in two
+        colours: white where there is no connection, dark grey where there is one (any non-zero
+        value of the slice, so with ``band=`` an edge present at any frequency of the band),
+        with a two-entry legend, no colour bar and no numbers.
+    freq : float, optional
+        Frequency in Hz (the nearest bin), for both panels.
+    band : str or (float, float), optional
+        A name from ``BANDS`` or ``(fmin, fmax)``, for both panels.
+    time : float, optional
+        Time in s (the nearest point), for both panels.
+    ax : pair of matplotlib.axes.Axes, optional
+        The axes of the truth and of the estimate; by default a new figure with a constrained
+        layout.
+    **kwargs
+        Passed to :func:`connectivity_grid` for the estimate: ``annotate``, ``significance``,
+        ``significance_style``, ``vmin``, ``vmax``, ``cmap``, ``label``, ``groups``, ... With
+        ``groups`` both panels are reordered and marked, in the same group colours.
+
+    Returns
+    -------
+    (matplotlib.axes.Axes, matplotlib.axes.Axes)
+        The axes of the truth and of the estimate. Neither has a title.
+
+    Raises
+    ------
+    ValueError
+        If the truth is not on the nodes or the axes of ``conn``, or ``ax`` is not two axes.
     """
     if truth.source != conn.source or truth.target != conn.target:
         raise ValueError(
