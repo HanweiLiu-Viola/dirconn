@@ -116,8 +116,8 @@ left.figure.suptitle("PDC in the alpha band")
 # measure defines it: the share of a region's own activity is not a connection between regions.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The three measures are **predictive**, like Granger causality: they show where the past of one
 #   signal helps to predict another, not that one region causes another.
 # * In this simulation the influence is confined to one band, both regions oscillate in the middle

@@ -209,7 +209,7 @@ for ax, (method, table) in zip(np.ravel(axes), tables.items(), strict=False):
     matrix = np.full((len(names), len(names)), np.nan)
     for row in table.itertuples():
         matrix[names.index(row.source), names.index(row.target)] = row.value
-    ax.imshow(matrix, cmap="viridis")
+    ax.imshow(matrix, cmap=plt.get_cmap("Blues").with_extremes(bad="0.85"))  # as Connectivity.plot
     for source, target in true_edges:
         ax.add_patch(
             plt.Rectangle(
@@ -261,8 +261,8 @@ progress = pd.read_json(run_dir / "progress.jsonl", lines=True)
 print(progress[["label", "status", "seconds"]].to_string(index=False))
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * One command ran eight methods on every recording of the dataset, tested each band of the
 #   seven that are not time resolved against surrogates and wrote results that a second run would
 #   skip. It does not choose the methods,

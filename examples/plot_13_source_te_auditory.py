@@ -350,6 +350,7 @@ for ax, (label, (obs, nul, p)) in zip(
     ax.axvline(asymmetry(obs), color="C3", lw=2, label="observed")
     ax.set_title(f"{label}: p = {p:.3f}")
     ax.set_xlabel("ΔTE (nats)")
+    ax.xaxis.set_major_locator(plt.MaxNLocator(4))  # the default ticks overlap
 axes[0].set_ylabel("surrogates")
 axes[0].legend(fontsize=8)
 
@@ -377,12 +378,13 @@ for c in ("aud_l", "aud_r"):
 explore_trials = auditory
 exploration = estimator.fit(induced(regions, kept, explore_trials))
 fig, ax = plt.subplots(figsize=(6.5, 5.5), layout="constrained")
+# sphinx_gallery_thumbnail_number = 2
 exploration.plot(ax=ax)
 ax.set_title("pairwise TE between the selected regions (exploratory)")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The regions and the direction were chosen by rules fixed before any directed measure was
 #   computed, and one hypothesis was tested. The trials that chose it are the trials that test it;
 #   the choice used the average response, the test uses what remains after subtracting it, so the

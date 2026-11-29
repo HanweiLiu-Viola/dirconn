@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
-CLOSING_HEADING = "What this does and does not show"
+CLOSING_HEADING = "Limitations"
 
 GOOD = '''"""
 =================================
@@ -33,8 +33,8 @@ SEED = 0
 print(dirconn.__version__, np.__version__)
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # The result is predictive, not causal.
 for check in [] if QUICK else []:
     print(check)

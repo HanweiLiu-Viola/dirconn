@@ -229,8 +229,8 @@ for label, res in results.items():
 # delay at all.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * Every value here is about **prediction**: the past of one region helps to predict another. None
 #   of the three methods shows that a region drives another, and the regions estimated from sensors
 #   were not corrected for leakage (tutorial 7).

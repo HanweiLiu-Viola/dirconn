@@ -57,7 +57,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[docs,connectivity,pcmci,stats,parallel,speed,plot,plot-extra]" pyqt6
+          python -m pip install ".[docs,connectivity,pcmci,stats,parallel,speed,plot,plot-extra,app]" pyqt6
       - name: Cache the MNE sample dataset
         uses: actions/cache@v4
         with:

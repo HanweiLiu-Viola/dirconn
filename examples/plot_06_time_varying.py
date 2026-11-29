@@ -212,8 +212,8 @@ for ax, time_s, label in zip(axes, (15.0, 45.0), ("before", "after"), strict=Tru
 # influence between the other two.
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The influence switched on at one moment, abruptly, in one scenario, with the other influence
 #   constant. How these methods behave with gradual changes, with several changes, or when the
 #   regions' own rhythms change is not shown here.

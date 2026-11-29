@@ -102,6 +102,7 @@ table = pd.DataFrame(result.values[:, :, 0, 0], index=result.source, columns=res
 print(table.round(3))
 
 # %%
+# sphinx_gallery_thumbnail_number = 2
 left, right = result.plot(kind="truth_comparison", truth=sim.truth)
 left.figure.suptitle("the truth we simulated, and what Granger causality found")
 
@@ -132,8 +133,8 @@ np.testing.assert_array_equal(np.nan_to_num(again.values), np.nan_to_num(result.
 print("reloaded:", again.source == result.source, again.provenance.method)
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * The estimate is **predictive**: it says that the past of the source helps to predict the
 #   target. It does not say that the source causes the target; every result states this in its
 #   ``claim``.

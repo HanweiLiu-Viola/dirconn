@@ -82,4 +82,8 @@ sphinx_gallery_conf = {
     "show_memory": False,
     "download_all_examples": False,
     "min_reported_time": 5,
+    # a cell that ends on ax.set_title(...) or ax.legend() would otherwise print the object
+    "ignore_repr_types": r"matplotlib\.",
+    # a second image at twice the resolution, for high-density screens
+    "image_srcset": ["2x"],
 }

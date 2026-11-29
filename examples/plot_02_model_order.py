@@ -132,8 +132,8 @@ for name in ("order_selection", "order_stability"):
     print(f"{check.name}: {check.status}. {check.detail}")
 
 # %%
-# What this does and does not show
-# --------------------------------
+# Limitations
+# -----------
 # * Information criteria pick the order that predicts well; they do not know the true order, which
 #   for real data does not exist. Different criteria can choose different orders.
 # * The comparison above uses one simulated recording of one network: it shows the kind of
