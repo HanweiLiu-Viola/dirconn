@@ -196,8 +196,14 @@ def _strip_line_type() -> type:
 
         def get_tightbbox(self, renderer: Any = None) -> Any:
             box = self.get_window_extent(renderer)
-            half = self.get_linewidth() * self.get_figure(root=True).dpi / 72 / 2
-            box = box.padded(half, 0.0) if self.across == "x" else box.padded(0.0, half)
+            # half the stroke in pixels; written for matplotlib >= 3.7 (no get_figure(root=),
+            # no two-argument Bbox.padded)
+            if renderer is not None:
+                half = renderer.points_to_pixels(self.get_linewidth()) / 2
+            else:
+                half = self.get_linewidth() * self.axes.figure.dpi / 72 / 2
+            dx, dy = (half, 0.0) if self.across == "x" else (0.0, half)
+            box = Bbox.from_extents(box.x0 - dx, box.y0 - dy, box.x1 + dx, box.y1 + dy)
             clip = self.get_clip_box() if self.get_clip_on() else None
             return box if clip is None else Bbox.intersection(box, clip)
 
