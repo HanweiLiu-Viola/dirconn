@@ -200,7 +200,7 @@ BETA_LOW = (13.0, 20.0)
 tables = {}
 for method in METHODS:
     path = unit / f"sub-01_task-rest_desc-{method}_edges.tsv"
-    table = pd.read_csv(path, sep="	")
+    table = pd.read_csv(path, sep="\t")
     if "time" not in table:  # time-resolved results are descriptive here
         band = "beta_low" if "beta_low" in set(table["band"]) else table["band"].iloc[0]
         tables[method] = table[table["band"] == band]
