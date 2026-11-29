@@ -289,3 +289,13 @@ class TestTypeIErrorCalibration:
         p = np.asarray(p)
         assert 0.4 < p.mean() < 0.65
         assert (p <= 0.1).mean() < 0.25
+
+
+def test_the_power_check_of_an_antisymmetric_method_counts_each_pair_once():
+    from dirconn import ImCoh
+
+    a, b = epochs(n_trials=4, n_times=400), epochs(n_trials=4, n_times=400, seed=1)
+    result = contrast_test(ImCoh(), a, b, n_permutations=19, seed=0, reduce=(8.0, 12.0))
+    assert result.antisymmetric
+    # 3 pairs at alpha = 0.05 need 3 / 0.05 - 1 = 59 permutations, not 6 / 0.05 - 1 = 119
+    assert result.checks.get("permutation_power").value == 59
