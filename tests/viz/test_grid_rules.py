@@ -295,6 +295,30 @@ def test_the_magnitude_of_a_signed_measure_is_named():
     assert ax.images[0].get_clim() == (0.0, 1.0)
 
 
+def test_the_magnitude_of_a_data_derived_range_is_named(dtf_result):
+    from dataclasses import replace
+
+    net = dtf_result.net_direction()
+    magnitude = replace(
+        net, values=np.abs(net.values), provenance=net.provenance.with_step({"op": "abs"})
+    )
+    ax = connectivity_grid(magnitude, band=(8.0, 12.0))
+    assert colourbar(ax).ax.get_ylabel() == "DTF (net direction, magnitude), 8-12 Hz"
+
+
+def test_the_magnitude_of_an_unknown_measure_is_named_and_of_a_non_negative_one_not():
+    assert colourbar(connectivity_grid(with_history("mine", {"op": "abs"}))).ax.get_ylabel() == (
+        "mine (magnitude)"
+    )
+    plt.close("all")
+    once = with_history("mine", {"op": "abs"}, {"op": "abs"})
+    assert colourbar(connectivity_grid(once)).ax.get_ylabel() == "mine (magnitude)"
+    plt.close("all")
+    assert colourbar(connectivity_grid(with_history("dtf", {"op": "abs"}))).ax.get_ylabel() == (
+        "DTF"
+    )
+
+
 def test_the_magnitude_is_named_with_the_band_and_only_once():
     conn = with_history(
         "imcoh",
@@ -725,6 +749,33 @@ def test_grids_take_a_figure_size():
     plt.close("all")
     default = viz.connectivity_grids([a, b])  # unchanged: 3.4 in per column + 1.6, 3.2 + 0.8
     assert tuple(default[0].figure.get_size_inches()) == pytest.approx((8.4, 4.0))
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+@pytest.mark.parametrize("n", [4, 30, 120])
+def test_grids_with_groups_keep_the_y_labels_clear_of_the_edge(n, count):
+    yeo = ["Visual", "Somatomotor", "Dorsal Attention", "Ventral Attention", "Default"]
+    names = [f"region{k}" for k in range(n)]
+    groups = {name: yeo[k * len(yeo) // n] for k, name in enumerate(names)}
+    results = [random_result(n, names=names, seed=seed) for seed in range(count)]
+    axes = viz.connectivity_grids(results, groups=groups, groups_title="Yeo-7")
+    fig = axes[0].figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    for ax in axes:
+        label = ax.yaxis.label.get_window_extent(renderer)
+        assert label.x0 - fig.bbox.x0 >= 0.1 * fig.dpi  # not at the 0.04 in layout pad
+    for legend in all_legends(fig):
+        box = legend.get_window_extent(renderer)
+        assert box.x0 >= fig.bbox.x0 and box.x1 <= fig.bbox.x1
+
+
+def test_an_explicit_figure_size_wins_over_the_groups_default():
+    names = ["A", "B", "C", "D"]
+    groups = {"A": "a", "B": "a", "C": "b", "D": "b"}
+    results = [random_result(4, names=names), random_result(4, names=names, seed=3)]
+    axes = viz.connectivity_grids(results, groups=groups, figsize=(9.0, 3.0))
+    assert tuple(axes[0].figure.get_size_inches()) == (9.0, 3.0)
 
 
 def test_results_with_different_ranges_cannot_share_a_bar(dtf_result):

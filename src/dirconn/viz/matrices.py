@@ -88,9 +88,12 @@ _SHORT_LABEL = 4  # characters; longer x labels of a small matrix are rotated
 _LEGEND_PAD_PT = 6.0
 _LEGEND_FONTSIZE = "small"
 _SWATCH_LEVEL = 0.85  # the fade swatch shows a strong value (the upper end of a diverging map)
-_MAGNITUDE_LABEL = "magnitude"  # an abs step on a signed theoretical range
-# a figure the grid makes with groups is wider: the group legend sits right of the colour bar
+_MAGNITUDE_LABEL = "magnitude"  # an abs of values that could be negative
+# a figure the grid makes with groups is wider: the group legend sits right of the colour bar,
+# and every panel has a strip and a gap left of it
 _GROUPS_FIGSIZE = (8.0, 4.8)
+_GROUPS_EXTRA_PER_COLUMN = 0.8  # inches, connectivity_grids with groups
+_GROUPS_EXTRA = 1.0  # inches, connectivity_grids with groups (the group legend)
 
 
 def display_name(method: str) -> str:
@@ -113,20 +116,23 @@ def _derivation(conn: Connectivity) -> tuple[str, ...]:
     """Name the provenance steps that change the value range, in history order.
 
     These are the steps :func:`dirconn.viz._scale.scale_range` does not keep (a net direction,
-    a peak frequency, a baseline normalisation, ...), and an ``abs`` of a measure whose
-    theoretical range is signed at that point ("magnitude"). An ``abs`` of a non-negative range
-    adds nothing and is not named.
+    a peak frequency, a baseline normalisation, ...), and an ``abs`` of values that could be
+    negative ("magnitude"): a signed theoretical range, or a range that comes from the data (after
+    a step of the first kind, or for a measure without a known range). An ``abs`` of a known
+    non-negative range, or a second ``abs``, adds nothing and is not named.
     """
     method = conn.provenance.method
     current = _method_range(method) if isinstance(method, str) and method else None
+    non_negative = current is not None and current[0] >= 0
     labels: list[str] = []
     for step in getattr(conn.provenance, "history", ()):
         if _keeps_range(step):
-            if current is not None and _step_name(step) == "abs" and current[0] < 0:
+            if _step_name(step) == "abs" and not non_negative:
                 labels.append(_MAGNITUDE_LABEL)
-                current = magnitude_range(current)
+                current = None if current is None else magnitude_range(current)
+                non_negative = True
             continue
-        current = None  # the theoretical range no longer applies
+        current, non_negative = None, False  # the range now comes from the data
         name = _step_name(step) if isinstance(step, Mapping) else None
         how = step.get("how") if isinstance(step, Mapping) else None
         if (name, how) in _PEAK_LABELS:
@@ -745,8 +751,9 @@ def connectivity_grid(
         value range, and the slice, for example ``"PDC, 13-20 Hz"`` or ``"DTF (net direction),
         8-12 Hz"``. A result already reduced over a band (one frequency, the band centre) is
         named by that band, and one reduced over a time span (one time, the span centre) by that
-        span: ``"ADTF, 8-30 Hz, 0-32.5 s"``. An ``abs`` of a signed measure is named
-        ``"magnitude"``: ``"imcoh (magnitude), alpha band"``.
+        span: ``"ADTF, 8-30 Hz, 0-32.5 s"``. An ``abs`` of values that could be negative (a
+        signed measure, or a range from the data) is named ``"magnitude"``: ``"imcoh (magnitude),
+        alpha band"``, ``"DTF (net direction, magnitude), 8-12 Hz"``.
     title : str, optional
         Title above the matrix; none by default.
     annotate : {"auto", True, False}
@@ -940,7 +947,8 @@ group_colours
     significance : sequence, optional
         One entry per result: a mask, a test result or None.
     figsize : (float, float), optional
-        Width and height of the figure in inches; by default 3.4 in per column plus 1.6 in, and
+        Width and height of the figure in inches; by default 3.4 in per column plus 1.6 in (with
+        ``groups``: 4.2 in per column plus 2.6 in, for the strips and the group legend), and
         3.2 in per row plus 0.8 in. Give a larger figure when long node names or the numbers in
         the cells need more room; the numbers, marks and tick labels keep their sizes.
 
@@ -991,7 +999,10 @@ group_colours
     columns = min(count, 3) if ncols is None else int(ncols)
     rows = math.ceil(count / columns)
     if figsize is None:
-        figsize = (3.4 * columns + 1.6, 3.2 * rows + 0.8)
+        width = 3.4 * columns + 1.6
+        if groups is not None:
+            width += _GROUPS_EXTRA_PER_COLUMN * columns + _GROUPS_EXTRA
+        figsize = (width, 3.2 * rows + 0.8)
     figure, grid = _pyplot().subplots(
         rows,
         columns,

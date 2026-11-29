@@ -45,9 +45,10 @@ the range; sign and limits then come from the data, and the colour bar names the
 **No title by default.** The colour bar names the measure (`gPDC`, `rPDC`), the derivation and the
 slice (`"PDC, 13-20 Hz"`). A result already reduced over a band, drawn at its one frequency, is
 named by that band, and one reduced over a time span, drawn at its one time point, by that span
-(`"ADTF, 8-30 Hz, 0-32.5 s"`). An `abs` of a measure with a signed range is named `magnitude`
-(`"imcoh (magnitude), alpha band"`); an `abs` of a non-negative measure adds nothing and is not
-named. `network_graph` uses the same notes and display names. `title=` and `label=` are there when
+(`"ADTF, 8-30 Hz, 0-32.5 s"`). An `abs` of values that could be negative is named `magnitude`: a
+signed theoretical range (`"imcoh (magnitude), alpha band"`) or a range from the data (`"DTF (net
+direction, magnitude), 8-12 Hz"`, a measure without a known range); an `abs` of a known
+non-negative range adds nothing and is not named. `network_graph` uses the same notes and display names. `title=` and `label=` are there when
 asked for. In `connectivity_grids` panels that would get the same default title also name the slice
 note that sets them apart (`"DTF, 21.5 Hz"`, `"DTF, beta band"`).
 
@@ -102,8 +103,9 @@ the colour bar.
   differ in range.
 - Numbers and marks follow the node count, not the rendered size, so the caller sizes the figure.
   With long region names the default `connectivity_grids` figure is cramped; `figsize=` gives it
-  more room (tutorials 05 and 14). A `connectivity_grid` figure made with `groups=` is wider than
-  the default (8 x 4.8 in), for the group legend.
+  more room (tutorials 05 and 14). With `groups=` the figures the functions make are wider, for
+  the strips and the group legend: 8 x 4.8 in for `connectivity_grid`, 0.8 in per column plus
+  1.0 in more for `connectivity_grids`; an explicit `figsize=` wins.
 - The 60-node boundary is inferred: only 30 and 120 nodes were drawn.
 
 ## Alternatives considered
