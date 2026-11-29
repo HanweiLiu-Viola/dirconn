@@ -137,3 +137,62 @@ class TestOnATestResult:
     def test_alpha_must_lie_strictly_between_zero_and_one(self, tested, alpha):
         with pytest.raises(ValueError, match="alpha"):
             tested.significant(alpha=alpha)
+
+
+# ---- antisymmetric measures: (j, i) repeats the test of (i, j) -------------------------------
+
+
+def antisymmetric_pvalues(seed=0, shape=(4, 4, 3, 2)):
+    """Symmetric p-values with a NaN diagonal and a hole mirrored in both triangles."""
+    rng = np.random.default_rng(seed)
+    p = rng.random(shape) ** 2
+    p = np.triu(np.ones(shape[:2]), 1)[..., None, None] * p
+    p = p + p.swapaxes(0, 1)
+    p[np.arange(shape[0]), np.arange(shape[0])] = np.nan
+    p[0, 2, 1, 0] = p[2, 0, 1, 0] = np.nan
+    return p
+
+
+def upper_only(p, adjust):
+    """Reference: adjust the cells i < j as a flat family, then mirror."""
+    upper = np.broadcast_to(np.triu(np.ones(p.shape[:2], bool), 1)[..., None, None], p.shape)
+    out = np.full(p.shape, np.nan)
+    out[upper] = adjust(p[upper])
+    return np.where(upper, out, out.swapaxes(0, 1))
+
+
+@pytest.mark.parametrize(
+    "adjust, reference",
+    [
+        (
+            lambda p, a: adjust_pvalues(p, "bonferroni", antisymmetric=a),
+            lambda v: adjust_pvalues(v, "bonferroni"),
+        ),
+        (lambda p, a: holm(p, antisymmetric=a), holm),
+    ],
+    ids=["bonferroni", "holm"],
+)
+@pytest.mark.parametrize("seed", range(3))
+def test_antisymmetric_family_is_the_upper_triangle(adjust, reference, seed):
+    p = antisymmetric_pvalues(seed)
+    got = adjust(p, True)
+    np.testing.assert_allclose(got, upper_only(p, reference), equal_nan=True)
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(p))  # diagonal and holes stay NaN
+    np.testing.assert_array_equal(got, got.swapaxes(0, 1))
+    # the doubled family was stricter
+    assert (np.nan_to_num(got) <= np.nan_to_num(adjust(p, False))).all()
+
+
+@pytest.mark.parametrize("shape", [(4, 4), (4, 4, 3), (4, 4, 3, 2)])
+def test_benjamini_hochberg_is_unchanged_by_the_antisymmetric_family(shape):
+    p = antisymmetric_pvalues(1, (4, 4, 3, 2))[(...,) + (0,) * (4 - len(shape))]
+    np.testing.assert_allclose(
+        adjust_pvalues(p, "fdr_bh", antisymmetric=True), adjust_pvalues(p, "fdr_bh"), equal_nan=True
+    )
+
+
+def test_antisymmetric_family_needs_a_square_matrix():
+    with pytest.raises(ValueError, match="antisymmetric"):
+        adjust_pvalues(np.full((3, 4), 0.1), "bonferroni", antisymmetric=True)
+    with pytest.raises(ValueError, match="antisymmetric"):
+        holm(np.full((3,), 0.1), antisymmetric=True)

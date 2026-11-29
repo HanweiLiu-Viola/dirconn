@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from dirconn.data.timeseries import TimeSeries
-from dirconn.methods.base import Estimator
+from dirconn.methods.base import Estimator, method_info
 from dirconn.stats.correction import adjust_pvalues
 from dirconn.stats.significance import significance_test, significance_tests
 from dirconn.stats.surrogate_test import SurrogateTestResult
@@ -81,11 +81,12 @@ def _band_test(
     generator: dict[str, Any],
     observed_history: Any,
     test: str | None = None,
+    antisymmetric: bool = False,
 ) -> BandTest:
     pvalues = np.asarray(raw, dtype=float)
     if pvalues.ndim == 4 and pvalues.shape[2:] == (1, 1):
         pvalues = pvalues[:, :, 0, 0]
-    adjusted = adjust_pvalues(pvalues, cfg.correction)
+    adjusted = adjust_pvalues(pvalues, cfg.correction, antisymmetric=antisymmetric)
     with np.errstate(invalid="ignore"):
         significant = np.where(np.isfinite(adjusted), adjusted < cfg.alpha, False)
     history = tuple(dict(step) for step in observed_history)
@@ -210,6 +211,8 @@ def test_significance(
         alpha=cfg.alpha,
         **kind,
     )
+    info = method_info(est.method)
+    antisymmetric = info is not None and info.antisymmetric
     out = []
     for name in names:
         result = results[name or ""]
@@ -223,6 +226,7 @@ def test_significance(
                 seed,
                 dict(result.generator),
                 _history(result),
+                antisymmetric=antisymmetric,
             )
         )
     return tuple(out)

@@ -191,6 +191,13 @@ All notable changes to dirconn are listed here. The format follows
 
 ### Fixed
 
+- Multiple-comparison family of antisymmetric methods (imcoh, psi, trgc). Cell `(j, i)` repeats the
+  test of cell `(i, j)`, but both were counted, which doubled the family size `m`. The family is
+  now the cells `i < j`, and the corrected values are mirrored to `(j, i)`: in
+  `SurrogateTestResult` / `ContrastResult` `.adjusted()` and `.significant()`, in the `BandTest`s of
+  the pipeline, and in the `surrogate_power` / `permutation_power` checks. Bonferroni and Holm were
+  up to 2x too strict; `fdr_bh` results do not change. New keyword `antisymmetric=` on
+  `adjust_pvalues` and `holm`.
 - `dirconn.diagnostics.leakage.leakage_correlation` ranks |score|, so the signed net measures (TRGC,
   PSI) are read by strength and not by sign. The published results are unchanged: their estimators
   have no negative scores.

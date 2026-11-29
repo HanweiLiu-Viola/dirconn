@@ -140,7 +140,8 @@ def surrogate_test(
         of frequencies reduces the frequency axis with the mean (:meth:`Connectivity.reduce_freq`).
     alpha : float
         Significance level used for the power check: a Bonferroni-type family of ``m`` defined
-        cells needs ``n_surrogates >= m / alpha - 1``, otherwise no cell can reach ``alpha / m``.
+        cells (only ``i < j`` for an antisymmetric method) needs ``n_surrogates >= m / alpha - 1``,
+        otherwise no cell can reach ``alpha / m``.
 
     Returns
     -------
@@ -280,6 +281,7 @@ def surrogate_tests(
 
     reissue(other)
 
+    family_is_upper = estimator.info.antisymmetric  # (j, i) repeats the test of (i, j)
     out: dict[str, SurrogateTestResult] = {}
     for name, a in acc.items():
         pvalues = np.where(a.defined, (a.exceed + 1.0) / (n_surrogates + 1.0), np.nan)
@@ -290,10 +292,18 @@ def surrogate_tests(
             std = np.zeros(a.magnitude.shape)
         with np.errstate(divide="ignore", invalid="ignore"):
             zscore = np.where(a.defined & (std > 0), effect / std, np.nan)
+        family = a.defined
+        if family_is_upper:
+            family = (
+                family
+                & np.triu(np.ones(family.shape[:2], dtype=bool), 1)[
+                    (...,) + (None,) * (family.ndim - 2)
+                ]
+            )
         checks = AssumptionChecklist(
             (
                 power_check(
-                    int(a.defined.sum()),
+                    int(family.sum()),
                     n_surrogates,
                     alpha,
                     check="surrogate_power",

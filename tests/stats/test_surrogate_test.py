@@ -491,3 +491,33 @@ def test_surrogate_tests_need_a_reduction():
 
     with pytest.raises(ValueError, match="at least one"):
         surrogate_tests(GC(order=1), coupled(), TrialShuffle(), n_surrogates=2, seed=0, reduces={})
+
+
+class TestAntisymmetricFamily:
+    """imcoh, psi and trgc: cell (j, i) repeats the test of cell (i, j)."""
+
+    def test_the_family_and_the_power_check_hold_each_pair_once(self):
+        from dirconn import ImCoh
+
+        # 3 channels, one band: 3 pairs, so alpha = 0.05 needs N >= 3 / 0.05 - 1 = 59
+        result = surrogate_test(
+            ImCoh(), coupled(), PhaseRandomize(), n_surrogates=59, seed=0, reduce=(8.0, 12.0)
+        )
+        assert result.antisymmetric
+        assert result.checks.get("surrogate_power").status == "pass"
+        assert result.checks.get("surrogate_power").value == 59
+        p = result.pvalues
+        np.testing.assert_array_equal(p, p.swapaxes(0, 1))
+        upper = np.triu(np.ones((3, 3), bool), 1)
+        expected = np.full(p.shape, np.nan)
+        expected[upper] = np.minimum(1.0, p[upper] * 3)
+        expected = np.where(upper[..., None, None], expected, expected.swapaxes(0, 1))
+        np.testing.assert_allclose(result.adjusted("bonferroni"), expected, equal_nan=True)
+
+    def test_other_methods_keep_every_defined_cell(self, record):
+        assert not record.antisymmetric
+        from dirconn.stats.correction import adjust_pvalues
+
+        np.testing.assert_array_equal(
+            record.adjusted("bonferroni"), adjust_pvalues(record.pvalues, "bonferroni")
+        )

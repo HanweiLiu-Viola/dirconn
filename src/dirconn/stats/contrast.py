@@ -222,7 +222,15 @@ def contrast_test(
         )
     difference = np.abs(observed_a.values) - np.abs(observed_b.values)
     defined = ~np.isnan(difference)
-    n_defined = int(defined.sum())
+    family = defined
+    if estimator.info.antisymmetric:  # (j, i) repeats the test of (i, j)
+        family = (
+            family
+            & np.triu(np.ones(family.shape[:2], dtype=bool), 1)[
+                (...,) + (None,) * (family.ndim - 2)
+            ]
+        )
+    n_defined = int(family.sum())
 
     pool = np.concatenate([data_a.data, data_b.data], axis=0)
     n_a = data_a.n_trials

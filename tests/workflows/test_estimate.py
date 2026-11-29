@@ -281,3 +281,19 @@ def test_multivariate_te_uses_its_own_p_values(ts):
     assert test.test == "builtin"
     np.testing.assert_array_equal(test.pvalues, np.array(p_values, dtype=float))
     assert np.isnan(np.diag(test.pvalues)).all()
+
+
+def test_psi_bonferroni_corrects_each_pair_once(ts):
+    from dirconn.stats.correction import adjust_pvalues
+
+    cfg = _cfg()
+    est = estimate(ts, "psi", cfg)
+    stats = StatisticsConfig(test="surrogate", n_surrogates=5, correction="bonferroni")
+    tests = run_significance(ts, build_estimator("psi", cfg, ts), est, stats, seed=7)
+    assert [t.band for t in tests] == ["theta", "beta"]
+    for t in tests:
+        assert t.pvalues.shape == (4, 4)
+        expected = adjust_pvalues(t.pvalues, "bonferroni", antisymmetric=True)
+        np.testing.assert_array_equal(t.adjusted, expected, strict=False)
+        upper = np.triu(np.ones((4, 4), bool), 1)
+        np.testing.assert_allclose(t.adjusted[upper], np.minimum(1, t.pvalues[upper] * 6))
