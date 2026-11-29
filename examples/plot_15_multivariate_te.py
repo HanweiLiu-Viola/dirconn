@@ -32,6 +32,7 @@ import pandas as pd
 import dirconn
 from dirconn import TE
 from dirconn.simulation.scenario import load_scenario
+from dirconn.viz import connectivity_grids
 
 QUICK = os.environ.get("DIRCONN_QUICK") == "1"  # the tests set this; readers get the full version
 SEED = 0
@@ -74,17 +75,9 @@ def both_modes(data):
     }
 
 
-def show(truth, estimates, title):
-    """The truth and one panel per estimate, each with its own colour scale."""
-    fig, axes = plt.subplots(
-        1, 1 + len(estimates), figsize=(4.6 * (1 + len(estimates)), 4.4), layout="constrained"
-    )
-    truth.plot(ax=axes[0], colorbar=False)
-    axes[0].set_title("truth")
-    for ax, (label, result) in zip(axes[1:], estimates.items(), strict=True):
-        result.plot(ax=ax)
-        ax.set_title(label)
-    fig.suptitle(title)
+def show(estimates):
+    """One panel per estimate, on one colour scale: both are transfer entropy, in nats."""
+    connectivity_grids(list(estimates.values()), names=list(estimates))
 
 
 def values_table(estimates, cells):
@@ -116,11 +109,14 @@ def selection_table(result):
 # %%
 # An indirect path
 # ----------------
-# In the chain A drives B and B drives C, each one sample (10 ms) later; A does not drive C.
+# In the chain A drives B and B drives C, each one sample (10 ms) later; A does not drive C. Both
+# estimates are transfer entropy in nats and share one colour scale; raw pairwise values can be
+# slightly negative, so the scale is centred on zero (red above, blue below).
 spec, sim, data = run_scenario("chain")
 A, B, C = spec.network.names
+print(f"A = {A}, B = {B}, C = {C}")
 estimates = both_modes(data)
-show(sim.truth, estimates, "chain: A -> B -> C")
+show(estimates)
 print(
     values_table(estimates, {"A -> C (no such influence)": (A, C), "A -> B (real)": (A, B)}).round(
         3
@@ -128,8 +124,11 @@ print(
 )
 
 # %%
-# The pairwise mode reports A -> C. The multivariate mode, once it has selected the past of B for
-# C, finds nothing left in the past of A, and A -> C is zero. The selection per target:
+# Both modes show the two true influences, A -> B and B -> C, as their two strongest cells. The
+# pairwise mode also reports A -> C, with about a fifth of the value of A -> B in this run, and
+# small values in the reverse directions. The multivariate mode, once it has selected the past of
+# B for C, finds nothing left in the past of A, and A -> C is zero, like every source it did not
+# select. The selection per target:
 pd.set_option("display.width", 140)
 pd.set_option("display.max_columns", None)
 print(selection_table(estimates["multivariate (default)"]))
@@ -141,13 +140,20 @@ print(selection_table(estimates["multivariate (default)"]))
 # is unconnected.
 spec, sim, data = run_scenario("common_driver")
 A, B, C, D = spec.network.names
+print(f"A = {A}, B = {B}, C = {C}, D = {D}")
 estimates = both_modes(data)
-show(sim.truth, estimates, "common driver: A -> B and A -> C")
+show(estimates)
 print(
     values_table(estimates, {"B -> C (no such influence)": (B, C), "A -> C (real)": (A, C)}).round(
         3
     )
 )
+
+# %%
+# Again both modes show the two true influences, A -> B and A -> C, as their two strongest cells.
+# The pairwise mode also reports B -> C, with about a fifth of the value of A -> C in this run, and
+# small values for every other pair. The multivariate mode selects A for B and for C and nothing
+# else: B -> C and every pair with D are zero.
 print(selection_table(estimates["multivariate (default)"]))
 
 # %%

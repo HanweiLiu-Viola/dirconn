@@ -28,13 +28,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from dirconn.datasets import require_sample
-from matplotlib.patches import Rectangle
 
 import dirconn
 from dirconn.simulation import simulate_on_head
 from dirconn.simulation.headmodel import load_head_model
 from dirconn.simulation.inverse import roi_series
 from dirconn.simulation.scenario import load_scenario
+from dirconn.viz import connectivity_grids
 
 QUICK = os.environ.get("DIRCONN_QUICK") == "1"  # the tests set this; readers get the full version
 SEED = 0
@@ -120,42 +120,48 @@ for label, data in series.items():
 methods = list(results["own series"])
 
 # %%
-# The matrices, with the true influences framed
-# ---------------------------------------------
-# One column per method, one colour scale per method. Raw transfer entropy is biased and can be
-# slightly negative (tutorial 12), so its scale is centred on zero in both rows.
-fig, axes = plt.subplots(2, 3, figsize=(16.0, 10.5), layout="constrained")
-for col, method in enumerate(methods):
-    # the scale covers the pairs only: the diagonal of the DTF (a region's share of its own
-    # activity) is left empty by the plot and would wash out the other cells
-    top = max(np.nanmax(np.abs(res[method].values[:, :, 0, 0][off])) for res in results.values())
-    # one scale for both rows: centred on zero for both as soon as one of them has a negative value
-    signed = any(np.nanmin(res[method].values[:, :, 0, 0][off]) < 0 for res in results.values())
-    scale = {"vmin": -top, "vmax": top, "cmap": "RdBu_r"} if signed else {"vmax": top}
-    for row, (label, res) in enumerate(results.items()):
-        ax = axes[row, col]
-        conn = res[method]
-        # the averaged adaptive DTF keeps one frequency and one time point; the plot names them
-        where = {"freq": conn.freqs[0]} if conn.is_frequency_resolved else {}
-        where |= {"time": conn.times[0]} if conn.is_time_resolved else {}
-        conn.plot(ax=ax, **scale, **where)
-        for i, j in zip(*np.nonzero(truth), strict=True):
-            ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1, 1, fill=False, ec="k", lw=1.8))
-        ax.set_title(f"{method}, {label}")
-        if col:
-            ax.set_ylabel("")
-            ax.set_yticklabels([])
-        if row == 0:
-            ax.set_xlabel("")
-            ax.set_xticklabels([])
+# The matrices
+# ------------
+# One figure per method, the regions' own series on the left and the regions from the sensors on
+# the right, on one colour scale per method. Granger causality is never negative and is drawn in
+# red from zero; the adaptive DTF is a share between 0 and 1, so its scale is fixed to that range.
+# Raw transfer entropy is biased and can be slightly negative (tutorial 12), so its scale is
+# centred on zero: red above, blue below. The fifteen true influences, by source:
+for i, source in enumerate(names):
+    if truth[i].any():
+        print(f"  {source} -> {', '.join(names[j] for j in np.flatnonzero(truth[i]))}")
+
+for method in methods:
+    pair = [res[method] for res in results.values()]
+    # the averaged adaptive DTF keeps one frequency and one time point; the colour bar names them
+    where = {"freq": pair[0].freqs[0]} if pair[0].is_frequency_resolved else {}
+    where |= {"time": pair[0].times[0]} if pair[0].is_time_resolved else {}
+    axes = connectivity_grids(pair, names=list(results), **where)
+    axes[0].figure.set_size_inches(12.0, 6.0)  # room for the ten region names
 
 # %%
-# With the regions' own series, the framed cells stand out for all three methods. Granger
-# causality, which conditions every pair on the other regions, keeps the unframed cells close to
-# zero. The other two light up some of them: the adaptive DTF many of the pairs linked through a
-# third region, transfer entropy a few. From the sensors the framed cells fade for all three, and
-# the adaptive DTF shows a whole bright row: a region that looks like a strong source although it
-# sends only one influence.
+# How many true influences are among the largest values? For each result, the fifteen pairs with
+# the largest values (as many as there are true influences), counted by kind:
+n_true = int(truth.sum())
+for label, res in results.items():
+    for method, conn in res.items():
+        matrix = np.where(off, conn.values[:, :, 0, 0], -np.inf)
+        top = np.unravel_index(np.argsort(matrix, axis=None)[::-1][:n_true], matrix.shape)
+        print(
+            f"{label:13s} {method:5s} {truth[top].sum():2d} true, {indirect[top].sum():2d} indirect, "
+            f"{other[top].sum():2d} other"
+        )
+
+# %%
+# With the regions' own series, the true influences stand out for all three methods (for the
+# adaptive DTF, whose shares are small on its scale from 0 to 1, more faintly): among the fifteen
+# largest values, Granger causality has all fifteen true influences, the adaptive DTF twelve or
+# thirteen and transfer entropy nine (quick and full version). Granger causality, which conditions
+# every pair on the other regions, keeps the other cells close to zero. The other two light up
+# some of them: the adaptive DTF a few of the pairs linked through a third region, transfer
+# entropy a few pairs of both kinds. From the sensors only four or five true influences remain
+# among the fifteen largest values of each method, and the adaptive DTF shows a whole bright row,
+# temporalpole-rh: a region that looks like a strong source although it sends only one influence.
 
 # %%
 # How well do the true influences score?
