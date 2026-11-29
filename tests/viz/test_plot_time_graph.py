@@ -210,6 +210,10 @@ class TestNetworkGraph:
         masked = square(prov, MATRIX).plot(kind="network_graph", mask=np.eye(3, dtype=bool))
         assert "mask" in masked.get_title()
 
+    def test_the_title_names_the_measure_as_the_documentation_writes_it(self, prov):
+        ax = square(prov, MATRIX).plot(kind="network_graph", threshold=0.3)
+        assert ax.get_title().startswith("ADTF, ")  # provenance.method is "adtf"
+
     def test_exactly_one_of_threshold_and_mask_is_required(self, prov):
         conn = square(prov, MATRIX)
         with pytest.raises(ValueError, match="threshold or mask"):

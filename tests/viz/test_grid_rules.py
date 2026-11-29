@@ -718,6 +718,15 @@ def test_grids_forward_the_colour_limits_and_map():
     assert all(ax.images[0].get_cmap().name.startswith("magma") for ax in axes)
 
 
+def test_grids_take_a_figure_size():
+    a, b = random_result(4), random_result(4, seed=3)
+    axes = viz.connectivity_grids([a, b], figsize=(9.0, 3.0))
+    assert tuple(axes[0].figure.get_size_inches()) == (9.0, 3.0)
+    plt.close("all")
+    default = viz.connectivity_grids([a, b])  # unchanged: 3.4 in per column + 1.6, 3.2 + 0.8
+    assert tuple(default[0].figure.get_size_inches()) == pytest.approx((8.4, 4.0))
+
+
 def test_results_with_different_ranges_cannot_share_a_bar(dtf_result):
     gc = random_result(3)
     with pytest.raises(ValueError, match=r"DTF.*GC|GC.*DTF"):

@@ -912,6 +912,7 @@ def connectivity_grids(
     groups: Mapping[str, str] | None = None,
     groups_title: str | None = None,
     group_colours: Mapping[str, Any] | None = None,
+    figsize: tuple[float, float] | None = None,
 ) -> np.ndarray:
     """Draw several results side by side, one panel each, on one shared colour scale.
 
@@ -938,6 +939,10 @@ group_colours
         As in :func:`connectivity_grid`, over the values of all panels.
     significance : sequence, optional
         One entry per result: a mask, a test result or None.
+    figsize : (float, float), optional
+        Width and height of the figure in inches; by default 3.4 in per column plus 1.6 in, and
+        3.2 in per row plus 0.8 in. Give a larger figure when long node names or the numbers in
+        the cells need more room; the numbers, marks and tick labels keep their sizes.
 
     Returns
     -------
@@ -985,10 +990,12 @@ group_colours
 
     columns = min(count, 3) if ncols is None else int(ncols)
     rows = math.ceil(count / columns)
+    if figsize is None:
+        figsize = (3.4 * columns + 1.6, 3.2 * rows + 0.8)
     figure, grid = _pyplot().subplots(
         rows,
         columns,
-        figsize=(3.4 * columns + 1.6, 3.2 * rows + 0.8),
+        figsize=figsize,
         layout="constrained",
         squeeze=False,
     )
