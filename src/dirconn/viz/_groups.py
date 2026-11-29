@@ -201,7 +201,8 @@ def _strip_line_type() -> type:
             if renderer is not None:
                 half = renderer.points_to_pixels(self.get_linewidth()) / 2
             else:
-                half = self.get_linewidth() * self.axes.figure.dpi / 72 / 2
+                dpi = self.figure.dpi if self.figure is not None else 72.0
+                half = self.get_linewidth() * dpi / 72 / 2
             dx, dy = (half, 0.0) if self.across == "x" else (0.0, half)
             box = Bbox.from_extents(box.x0 - dx, box.y0 - dy, box.x1 + dx, box.y1 + dy)
             clip = self.get_clip_box() if self.get_clip_on() else None
@@ -308,8 +309,8 @@ def draw_groups(
     strip_line = _strip_line_type()
     for name, start, stop in spans:
         segments = (
-            (left, [0, 0], _visible(start - 0.5, stop - 0.5, ylim)),
-            (top, [1, 1], _visible(start - 0.5, stop - 0.5, xlim)),
+            (left, [0.0, 0.0], _visible(start - 0.5, stop - 0.5, ylim)),
+            (top, [1.0, 1.0], _visible(start - 0.5, stop - 0.5, xlim)),
         )
         for transform, across, along in segments:
             if along is None:

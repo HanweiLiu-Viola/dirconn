@@ -135,8 +135,9 @@ def _derivation(conn: Connectivity) -> tuple[str, ...]:
         current, non_negative = None, False  # the range now comes from the data
         name = _step_name(step) if isinstance(step, Mapping) else None
         how = step.get("how") if isinstance(step, Mapping) else None
-        if (name, how) in _PEAK_LABELS:
-            labels.append(_PEAK_LABELS[(name, how)])
+        peak = _PEAK_LABELS.get((str(name), str(how)))
+        if peak is not None:
+            labels.append(peak)
         elif name in _STEP_LABELS:
             labels.append(_STEP_LABELS[name])
         elif isinstance(name, str) and name:
@@ -677,7 +678,7 @@ def _legend_right(anchor: Any, handles: Sequence[Any], title: str | None) -> Any
         title=title,
         frameon=False,
         fontsize=_LEGEND_FONTSIZE,
-        title_fontsize=_LEGEND_FONTSIZE,
+        title_fontproperties={"size": _LEGEND_FONTSIZE},
         borderaxespad=0.0,
     )
     anchor.add_artist(legend)
@@ -1039,7 +1040,7 @@ group_colours
     if colours is not None:
         _legend_right(bar.ax, group_handles(colours), groups_title)
     if handles:
-        _legend_outside(figure, handles.values(), ncols=len(handles))
+        _legend_outside(figure, list(handles.values()), ncols=len(handles))
     out = np.empty(count, dtype=object)
     out[:] = axes
     return out
