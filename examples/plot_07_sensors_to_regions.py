@@ -32,6 +32,7 @@ from dirconn.simulation import simulate_on_head
 from dirconn.simulation.headmodel import load_head_model
 from dirconn.simulation.inverse import crosstalk, roi_series
 from dirconn.simulation.scenario import load_scenario
+from dirconn.viz import connectivity_grids
 
 QUICK = os.environ.get("DIRCONN_QUICK") == "1"  # the tests set this; readers get the full version
 SEED = 0
@@ -95,17 +96,14 @@ print(oracle.names == estimated.names)
 # %%
 # The same Granger causality on both
 # ----------------------------------
-# oracle: the regions' own series; from sensors: the regions estimated by the inverse method
+# The only true influence is Z -> X. The matrices name the regions: Z is transversetemporal-rh,
+# X cuneus-lh and Y pericalcarine-lh. Both panels are the same measure, so they share one colour
+# bar. oracle: the regions' own series; from sensors: the regions estimated by the inverse method
 results = {
     "oracle": dirconn.gc(oracle, order=5, check_order_stability=False),
     "from sensors": dirconn.gc(estimated, order=5, check_order_stability=False),
 }
-fig, axes = plt.subplots(1, 3, figsize=(13.0, 4.4), layout="constrained")
-sim.truth.plot(ax=axes[0], colorbar=False)
-axes[0].set_title("truth")
-for ax, (label, result) in zip(axes[1:], results.items(), strict=True):
-    result.plot(ax=ax)
-    ax.set_title(label)
+connectivity_grids(list(results.values()), names=list(results))
 cells = {
     "Z -> X (real)": (Z, X),
     "Z -> Y (no such influence)": (Z, Y),
@@ -124,9 +122,10 @@ table = pd.DataFrame(
 print(table.round(3))
 
 # %%
-# With the regions' own series only the real influence appears. With the regions estimated from the
-# sensors, the real influence is smaller and influences appear that point *into* Y, which nothing
-# drives, and between X and Y in both directions.
+# With the regions' own series the one real influence is the only cell that stands out. With the
+# regions estimated from the sensors, the real influence is about half as strong, and three cells
+# that are not real stand out: Z -> Y, the largest of all, which points *into* Y, which nothing
+# drives, and X -> Y and Y -> X, between X and Y in both directions.
 
 # %%
 # Where it comes from: leakage

@@ -90,9 +90,7 @@ def summary(data):
 # the past of one recorded signal helps to predict the other, because it carries the slow
 # source's past. Granger causality cannot tell that apart from an influence.
 mixed = as_series(MIXING @ independent_sources())
-fig, ax = plt.subplots(layout="constrained")
-GC(order="bic", check_order_stability=False).fit(mixed).plot(ax=ax)
-ax.set_title("GC on a zero-delay mixture of independent signals")
+GC(order="bic", check_order_stability=False).fit(mixed).plot()
 
 # %%
 # The three controls on the same data. **TRGC** subtracts the net flow of the time-reversed data:
