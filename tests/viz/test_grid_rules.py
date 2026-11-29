@@ -434,7 +434,7 @@ def test_a_test_result_gives_the_mask_and_names_the_correction():
     expected = result.significant()[:, :, 0, 0]
     assert expected.any()
     assert len(stars(ax)) == int(expected.sum())
-    assert "* significant (FDR-BH, α = 0.01)" in legend_texts(ax.figure)
+    assert "* significant\n(FDR-BH, α = 0.01)" in legend_texts(ax.figure)  # two lines: narrow
 
 
 class FakeTest:
@@ -455,7 +455,21 @@ def test_a_fake_test_result_on_a_spectrum_is_sliced_too():
     mask[0, 2, 1, 0] = True
     ax = connectivity_grid(conn, freq=10.0, significance=FakeTest(mask))
     assert len(stars(ax)) == 1
-    assert "* significant (FDR-BH, α = 0.05)" in legend_texts(ax.figure)
+    assert "* significant\n(FDR-BH, α = 0.05)" in legend_texts(ax.figure)
+
+
+@pytest.mark.parametrize(
+    ("style", "text"),
+    [
+        ("star", "* significant\n(FDR-BH, α = 0.05)"),
+        ("dot", "significant\n(FDR-BH, α = 0.05)"),
+        ("fade", "faded: not significant\n(FDR-BH, α = 0.05)"),
+    ],
+)
+def test_the_test_detail_of_a_legend_entry_is_on_a_second_line(style, text):
+    conn = random_result(4)
+    ax = connectivity_grid(conn, significance=FakeTest(every_other(4)), significance_style=style)
+    assert text in legend_texts(ax.figure)
 
 
 def test_fade_says_what_faded_means():
@@ -761,6 +775,46 @@ def test_legends_clear_everything_in_a_figure_it_makes_resized_tall_and_narrow(n
     ax.figure.set_size_inches(4.0, 10.0)
     check_legends_clear(ax.figure, [ax])
     assert ax.get_window_extent().width > 100  # the layout did not squeeze the matrix away
+
+
+@pytest.mark.parametrize("n", [4, 10])
+def test_long_legends_keep_the_matrix_size_on_axes_of_a_constrained_figure(n):
+    conn, _, mask = legend_case(n)
+    plain, plain_axes = plt.subplots(1, 2, layout="constrained")  # default size
+    for ax in plain_axes:
+        connectivity_grid(conn, ax=ax)  # only the short "hatched" entry
+    plain.canvas.draw()
+    width = min(ax.get_window_extent().width for ax in plain_axes)  # set by ticks and bar
+    fig, axes = plt.subplots(1, 2, layout="constrained")
+    for ax in axes:
+        connectivity_grid(conn, ax=ax, significance=FakeTest(mask), significance_style="fade")
+    check_legends_clear(fig, list(axes))  # inside the figure, clear of both colour bars
+    assert width > 140
+    assert all(ax.get_window_extent().width >= width - 1 for ax in axes)  # the legend costs 0
+
+
+@pytest.mark.parametrize("n", [4, 10])
+def test_star_legends_stay_inside_a_constrained_figure_on_its_axes(n):
+    conn, _, mask = legend_case(n)
+    fig, axes = plt.subplots(1, 2, layout="constrained")
+    for ax in axes:
+        connectivity_grid(conn, ax=ax, significance=FakeTest(mask), significance_style="star")
+    check_legends_clear(fig, list(axes))
+
+
+@pytest.mark.parametrize("fake", [False, True])
+@pytest.mark.parametrize("n", [4, 10])
+def test_legends_clear_the_colour_bar_on_axes_of_a_tall_constrained_figure(n, fake):
+    conn, groups, mask = legend_case(n)
+    fig = plt.figure(figsize=(4.0, 10.0), layout="constrained")
+    ax = fig.add_subplot()
+    if fake:
+        connectivity_grid(
+            conn, ax=ax, significance=FakeTest(mask), significance_style="fade", groups=groups
+        )
+    else:
+        connectivity_grid(conn, ax=ax, significance=mask, groups=groups)
+    check_legends_clear(fig, [ax])
 
 
 def test_legends_clear_everything_in_several_panels():

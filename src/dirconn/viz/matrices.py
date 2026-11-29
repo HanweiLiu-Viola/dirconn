@@ -471,12 +471,17 @@ def _set_ticks(ax: Any, panel: _Panel) -> None:
 
 
 def _significance_handle(style: str, text: str, faded_colour: Any) -> Any:
-    """Return the legend entry that explains the significance marks."""
+    """Return the legend entry that explains the significance marks.
+
+    The test detail, ``"(FDR-BH, α = 0.05)"``, goes on a second line, so the legend stays narrow
+    and a constrained layout does not shrink the matrix to make room for it.
+    """
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
 
+    head, bracket, rest = text.partition(" (")
+    detail = f"\n({rest}" if bracket else ""
     if style == "fade":
-        detail = text[text.index(" (") :] if " (" in text else ""
         return Patch(
             facecolor=faded_colour,
             edgecolor=_MISSING_INK,
@@ -491,9 +496,9 @@ def _significance_handle(style: str, text: str, faded_colour: Any) -> Any:
             marker="o",
             markersize=3.0,
             color="0.1",
-            label=text.removeprefix("* "),
+            label=head.removeprefix("* ") + detail,
         )
-    return Line2D([], [], linestyle="none", label=text)  # the text starts with the "*"
+    return Line2D([], [], linestyle="none", label=head + detail)  # the text starts with the "*"
 
 
 def _draw_grid(
@@ -549,8 +554,11 @@ def _legend_below(ax: Any, handles: Sequence[Any]) -> Any:
 
     The offset is measured in points, so it stays right when the figure is resized or the layout
     moves the axes. The legend is centred under the matrix; when it is wider than the matrix it
-    is aligned with the right edge of the matrix and reaches out to the left, so it never runs
-    into a colour bar or a legend on the right.
+    is aligned with the right edge of the matrix and reaches out to the left, under the y tick
+    labels, so it never runs into a colour bar or a legend on the right. In a figure with a
+    layout engine (the user's constrained figure) the matrix is sized only when the figure is
+    drawn, so the width cannot be compared here: the legend is then always aligned right, and a
+    constrained layout never has to shrink the matrix or push the colour bar to make room for it.
     """
     from matplotlib.transforms import ScaledTranslation
 
@@ -571,6 +579,8 @@ def _legend_below(ax: Any, handles: Sequence[Any]) -> Any:
             borderaxespad=0.0,
         )
 
+    if figure.get_layout_engine() is not None:
+        return place("upper right", 1.0)
     legend = place("upper center", 0.5)
     ax.apply_aspect()  # the matrix keeps its aspect: measure the box it is drawn in
     if legend.get_window_extent().width > ax.get_position().width * figure.bbox.width:
