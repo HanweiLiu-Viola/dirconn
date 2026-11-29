@@ -242,6 +242,71 @@ def test_a_peak_time_is_named():
     assert colourbar(ax).ax.get_ylabel().startswith("GC (peak time)")
 
 
+def time_resolved(method="gc", n_times=5, freqs=None):
+    times = np.linspace(0.0, 2.0, n_times)
+    n_freqs = 1 if freqs is None else len(freqs)
+    values = np.random.default_rng(7).uniform(0, 1, (3, 3, n_freqs, n_times))
+    axes = {"times": times} if freqs is None else {"times": times, "freqs": np.asarray(freqs)}
+    return made(values, method=method, **axes)
+
+
+def test_a_time_span_already_reduced_is_named_by_its_span_not_its_centre():
+    mean = time_resolved().reduce_time((0.5, 1.5))
+    assert colourbar(connectivity_grid(mean, time=1.0)).ax.get_ylabel() == "GC, 0.5-1.5 s"
+    plt.close("all")
+    peak = time_resolved().reduce_time((0.0, 2.0), how="peak_time")
+    assert colourbar(connectivity_grid(peak, time=1.0)).ax.get_ylabel() == "GC (peak time), 0-2 s"
+
+
+def test_a_band_and_a_time_span_already_reduced_are_both_named():
+    freqs = np.array([5.0, 10.0, 20.0, 30.0])
+    conn = time_resolved("adtf", freqs=freqs).reduce_freq((8.0, 30.0)).reduce_time((0.0, 2.0))
+    ax = connectivity_grid(conn, freq=19.0, time=1.0)
+    assert colourbar(ax).ax.get_ylabel() == "ADTF, 8-30 Hz, 0-2 s"
+
+
+def test_a_time_point_is_named_by_its_time_when_no_span_was_reduced():
+    conn = time_resolved()
+    assert colourbar(connectivity_grid(conn, time=1.0)).ax.get_ylabel() == "GC, 1 s"
+    plt.close("all")
+    # several segments keep several time points: each is named by its time
+    two = time_resolved().reduce_time([(0.0, 0.5), (1.0, 2.0)])
+    assert colourbar(connectivity_grid(two, time=1.5)).ax.get_ylabel() == "GC, 1.5 s"
+
+
+def with_history(method, *steps, freqs=None):
+    """A non-negative square result of ``method`` whose provenance records ``steps``."""
+    n_freqs = 1 if freqs is None else len(freqs)
+    values = np.random.default_rng(6).uniform(0, 1, (3, 3, n_freqs))
+    for k in range(3):
+        values[k, k] = np.nan
+    return Connectivity.from_array(
+        values,
+        source=["A", "B", "C"],
+        freqs=freqs,
+        provenance=Provenance(method=method, history=tuple(steps)),
+    )
+
+
+def test_the_magnitude_of_a_signed_measure_is_named():
+    ax = connectivity_grid(with_history("imcoh", {"op": "abs"}))
+    assert colourbar(ax).ax.get_ylabel() == "imcoh (magnitude)"
+    assert ax.images[0].get_cmap().name.startswith("Reds")  # the range rule is unchanged
+    assert ax.images[0].get_clim() == (0.0, 1.0)
+
+
+def test_the_magnitude_is_named_with_the_band_and_only_once():
+    conn = with_history(
+        "imcoh",
+        {"op": "abs"},
+        {"op": "reduce_freq", "band": [8.0, 12.0], "how": "mean", "band_name": "alpha"},
+        {"op": "abs"},
+        freqs=np.array([10.0]),
+    )
+    ax = connectivity_grid(conn, freq=10.0)
+    assert colourbar(ax).ax.get_ylabel() == "imcoh (magnitude), alpha band"
+
+
 @pytest.mark.parametrize(
     ("step", "shown"),
     [
@@ -559,6 +624,40 @@ def test_a_title_clears_the_top_strip():
     assert title.y0 >= strip_top - 0.5
 
 
+@pytest.mark.parametrize("n", [4, 10, 30, 120])
+def test_a_figure_it_makes_with_groups_keeps_the_y_label_clear_of_the_edge(n):
+    yeo = ["Visual", "Somatomotor", "Dorsal Attention", "Ventral Attention", "Default"]
+    names = [f"region{k}" for k in range(n)]
+    groups = {name: yeo[k * len(yeo) // n] for k, name in enumerate(names)}
+    ax = connectivity_grid(random_result(n, names=names), groups=groups, groups_title="Yeo-7")
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    label = ax.yaxis.label.get_window_extent(renderer)
+    assert fig.bbox.x0 <= label.x0 and label.x1 <= fig.bbox.x1
+    assert fig.bbox.y0 <= label.y0 and label.y1 <= fig.bbox.y1
+    # more than the 0.04 in a constrained layout leaves at the edge when it runs out of width
+    assert label.x0 - fig.bbox.x0 >= 0.1 * fig.dpi
+    for legend in all_legends(fig):
+        box = legend.get_window_extent(renderer)
+        assert box.x1 <= fig.bbox.x1 and box.x0 >= fig.bbox.x0
+
+
+def test_the_top_strip_stays_inside_a_figure_it_makes_without_a_title():
+    yeo = ["Visual", "Somatomotor", "Default"]
+    names = [f"r{k}" for k in range(120)]
+    groups = {name: yeo[k // 40] for k, name in enumerate(names)}
+    ax = connectivity_grid(random_result(120, names=names), groups=groups)
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    strips = [line for line in by_gid(ax.lines, "group-strip") if line.get_ydata()[0] == 1]
+    assert strips
+    stroke = strips[0].get_linewidth() * fig.dpi / 72
+    top = max(line.get_window_extent(renderer).y1 for line in strips) + stroke / 2
+    assert top <= fig.bbox.y1
+
+
 # --- connectivity_grids ---------------------------------------------------------------------
 
 
@@ -585,6 +684,29 @@ def test_panel_names_default_to_the_display_names(dtf_result):
     assert [ax.get_title() for ax in axes] == ["DTF", "PDC"]
     bar = [ax for ax in axes[0].figure.axes if ax not in list(axes)][0]
     assert bar.get_ylabel() == "DTF / PDC, 8-12 Hz"  # same finite range (0, 1): one bar
+
+
+def test_identical_default_panel_names_take_each_panel_s_slice_note():
+    freqs = np.array([21.5])
+    full = made(np.random.default_rng(8).uniform(0, 1, (3, 3, 1)), method="dtf", freqs=freqs)
+    band = {"op": "reduce_freq", "band": [13.0, 30.0], "how": "mean", "band_name": "beta"}
+    beta = Connectivity.from_array(
+        full.values,
+        source=full.source,
+        freqs=freqs,
+        provenance=Provenance(method="dtf", history=(band,)),
+    )
+    axes = viz.connectivity_grids([full, beta], freq=21.5)
+    assert [ax.get_title() for ax in axes] == ["DTF, 21.5 Hz", "DTF, beta band"]
+    plt.close("all")
+    axes = viz.connectivity_grids([full, beta], ["one", "two"], freq=21.5)
+    assert [ax.get_title() for ax in axes] == ["one", "two"]  # names= always win
+
+
+def test_default_panel_names_stay_short_when_nothing_tells_them_apart():
+    a, b = random_result(3, seed=1), random_result(3, seed=2)
+    axes = viz.connectivity_grids([a, b])
+    assert [ax.get_title() for ax in axes] == ["GC", "GC"]  # no note that differs
 
 
 def test_grids_forward_the_colour_limits_and_map():

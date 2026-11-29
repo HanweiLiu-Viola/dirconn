@@ -175,6 +175,45 @@ def strip_extent_pt(strip_width: float = STRIP_WIDTH_PT, strip_gap: float = STRI
     return strip_gap + strip_width
 
 
+def _strip_line_type() -> type:
+    """Return the line class of a strip segment, created on first use (it needs matplotlib).
+
+    The layout box of a plain line is its path, which has no width across a straight segment, so
+    a constrained layout would not make room for the strip. This class adds the stroke across the
+    segment. It is kept as the module attribute ``_StripLine``, so that figures holding strips
+    can be pickled (see :func:`__getattr__`).
+    """
+    found = globals().get("_StripLine")
+    if found is not None:
+        return found
+    from matplotlib.lines import Line2D
+    from matplotlib.transforms import Bbox
+
+    class _StripLine(Line2D):
+        """A strip segment whose layout box includes the stroke across it."""
+
+        across = "x"  # "x" for the left strip (a vertical segment), "y" for the top strip
+
+        def get_tightbbox(self, renderer: Any = None) -> Any:
+            box = self.get_window_extent(renderer)
+            half = self.get_linewidth() * self.get_figure(root=True).dpi / 72 / 2
+            box = box.padded(half, 0.0) if self.across == "x" else box.padded(0.0, half)
+            clip = self.get_clip_box() if self.get_clip_on() else None
+            return box if clip is None else Bbox.intersection(box, clip)
+
+    _StripLine.__module__ = __name__
+    _StripLine.__qualname__ = "_StripLine"
+    globals()["_StripLine"] = _StripLine
+    return _StripLine
+
+
+def __getattr__(name: str) -> Any:
+    """Create ``_StripLine`` on first access (unpickling a figure with strips needs it)."""
+    if name == "_StripLine":
+        return _strip_line_type()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def _visible(low: float, high: float, limits: tuple[float, float]) -> tuple[float, float] | None:
     """Return the part of ``[low, high]`` inside the axis ``limits``, or None if there is none."""
     low, high = max(low, min(limits)), min(high, max(limits))
@@ -196,7 +235,10 @@ def draw_groups(
     and along the top (columns) is coloured by group; with ``origin="lower"`` the top strip is
     still drawn along the top edge. The strips have a fixed width and gap in points, so they look
     the same at any figure size and number of nodes. Only the rows and columns inside the axis
-    limits at the time of the call get a strip segment.
+    limits at the time of the call get a strip segment. The strips are clipped to the axes along
+    their length (to the figure across it), so a later change of the limits does not draw rows or
+    columns outside the axes. The layout box of a strip includes its stroke, so a constrained
+    layout makes room for it.
 
     The y tick marks are removed (the strip marks the rows) and the y tick labels are padded by a
     constant, so they sit left of the strip at any figure size; the x tick labels stay below the
@@ -222,7 +264,7 @@ def draw_groups(
         If a group has no colour.
     """
     from matplotlib.lines import Line2D
-    from matplotlib.transforms import blended_transform_factory, offset_copy
+    from matplotlib.transforms import Bbox, TransformedBbox, blended_transform_factory, offset_copy
 
     missing = [name for name in _unique(ordered_groups) if name not in colours]
     if missing:
@@ -250,6 +292,14 @@ def draw_groups(
     top = offset_copy(
         blended_transform_factory(ax.transData, ax.transAxes), figure, y=centre, units="points"
     )
+    # clip boxes: the axes along a strip, the whole figure across it
+    clip_left = TransformedBbox(
+        Bbox.unit(), blended_transform_factory(figure.transFigure, ax.transAxes)
+    )
+    clip_top = TransformedBbox(
+        Bbox.unit(), blended_transform_factory(ax.transAxes, figure.transFigure)
+    )
+    strip_line = _strip_line_type()
     for name, start, stop in spans:
         segments = (
             (left, [0, 0], _visible(start - 0.5, stop - 0.5, ylim)),
@@ -258,18 +308,21 @@ def draw_groups(
         for transform, across, along in segments:
             if along is None:
                 continue
-            xdata, ydata = (across, list(along)) if transform is left else (list(along), across)
-            line = Line2D(
+            on_left = transform is left
+            xdata, ydata = (across, list(along)) if on_left else (list(along), across)
+            line = strip_line(
                 xdata,
                 ydata,
                 transform=transform,
                 color=colours[name],
                 linewidth=strip_width,
                 solid_capstyle="butt",
-                clip_on=False,
             )
+            line.across = "x" if on_left else "y"
             line.set_gid(_STRIP_GID)
-            ax.add_line(line)
+            ax.add_line(line)  # this makes the axes the clip box; replaced next
+            line.set_clip_box(clip_left if on_left else clip_top)
+            line.set_clip_on(True)
 
     ax.set_xlim(xlim)
     ax.set_ylim(ylim)

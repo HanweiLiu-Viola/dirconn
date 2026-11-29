@@ -30,7 +30,15 @@ from dirconn.viz._groups import (
     strip_extent_pt,
 )
 from dirconn.viz._groups import group_colours as _choose_group_colours
-from dirconn.viz._scale import Scale, _keeps_range, _step_name, grid_scale, scale_range
+from dirconn.viz._scale import (
+    Scale,
+    _keeps_range,
+    _step_name,
+    grid_scale,
+    magnitude_range,
+    scale_range,
+)
+from dirconn.viz._scale import value_range as _method_range
 
 #: How the shipped measures are written in the documentation; other names are shown as recorded
 #: in ``provenance.method``.
@@ -80,6 +88,9 @@ _SHORT_LABEL = 4  # characters; longer x labels of a small matrix are rotated
 _LEGEND_PAD_PT = 6.0
 _LEGEND_FONTSIZE = "small"
 _SWATCH_LEVEL = 0.85  # the fade swatch shows a strong value (the upper end of a diverging map)
+_MAGNITUDE_LABEL = "magnitude"  # an abs step on a signed theoretical range
+# a figure the grid makes with groups is wider: the group legend sits right of the colour bar
+_GROUPS_FIGSIZE = (8.0, 4.8)
 
 
 def display_name(method: str) -> str:
@@ -101,13 +112,21 @@ def display_name(method: str) -> str:
 def _derivation(conn: Connectivity) -> tuple[str, ...]:
     """Name the provenance steps that change the value range, in history order.
 
-    These are the steps :func:`dirconn.viz._scale.scale_range` does not keep: a net direction,
-    a peak frequency, a baseline normalisation, ...
+    These are the steps :func:`dirconn.viz._scale.scale_range` does not keep (a net direction,
+    a peak frequency, a baseline normalisation, ...), and an ``abs`` of a measure whose
+    theoretical range is signed at that point ("magnitude"). An ``abs`` of a non-negative range
+    adds nothing and is not named.
     """
+    method = conn.provenance.method
+    current = _method_range(method) if isinstance(method, str) and method else None
     labels: list[str] = []
     for step in getattr(conn.provenance, "history", ()):
         if _keeps_range(step):
+            if current is not None and _step_name(step) == "abs" and current[0] < 0:
+                labels.append(_MAGNITUDE_LABEL)
+                current = magnitude_range(current)
             continue
+        current = None  # the theoretical range no longer applies
         name = _step_name(step) if isinstance(step, Mapping) else None
         how = step.get("how") if isinstance(step, Mapping) else None
         if (name, how) in _PEAK_LABELS:
@@ -150,6 +169,27 @@ def _reduced_band_note(conn: Connectivity) -> str | None:
     return None
 
 
+def _reduced_span_note(conn: Connectivity) -> str | None:
+    """Name the time span a one-time-point result was reduced over (``"0-32.5 s"``).
+
+    ``None`` unless the time axis has length 1 and is the centre of the one segment of the last
+    ``reduce_time`` step in the provenance.
+    """
+    if not conn.is_time_resolved or len(conn.times) != 1:
+        return None
+    for step in reversed(getattr(conn.provenance, "history", ())):
+        if not isinstance(step, Mapping) or _step_name(step) != "reduce_time":
+            continue
+        try:
+            ((start, stop),) = [(float(a), float(b)) for a, b in step["segments"]]
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not np.isclose((start + stop) / 2.0, float(conn.times[0])):
+            return None
+        return f"{start:g}-{stop:g} s"
+    return None
+
+
 def _nearest(axis: np.ndarray, value: float, name: str, unit: str) -> int:
     """Return the index of the ``axis`` point nearest to ``value``; refuse values off the axis."""
     if not np.isfinite(value) or value < axis[0] or value > axis[-1]:
@@ -169,7 +209,9 @@ def _time_index(conn: Connectivity, time: float | None) -> tuple[int, list[str]]
     if time is None:
         raise ValueError("The result is time-resolved: choose one time point with time=.")
     index = _nearest(conn.times, float(time), "time", "s")
-    return index, [f"{conn.times[index]:g} s"]
+    # a result already reduced over a time span has one time, the span centre: name the span
+    span_note = _reduced_span_note(conn)
+    return index, [f"{conn.times[index]:g} s" if span_note is None else span_note]
 
 
 class _Picked(NamedTuple):
@@ -682,22 +724,29 @@ def connectivity_grid(
     time : float, optional
         Time in s (the nearest point); a time-resolved result needs it.
     ax : matplotlib.axes.Axes, optional
-        Axes to draw on; by default a new figure with a constrained layout.
+        Axes to draw on; by default a new figure with a constrained layout (8 x 4.8 in with
+        ``groups``, which adds a group legend on the right).
     cmap : str or Colormap, optional
         Replaces the default colour map (``Reds`` for a non-negative measure, ``RdBu_r`` for a
         signed one).
-    vmin, vmax : float, optional
-        Colour limits. By default the theoretical range of the measure when it is finite (DTF,
-        PDC: 0 to 1; imcoh: -1 to 1), else 0 (or minus the largest magnitude) to the data
-        maximum. ``vmax="p95"`` takes the 95th percentile of the drawn values. On a signed scale
-        ``vmax`` is the half range. The colour bar has an arrow where drawn values fall outside.
+    vmin : float, optional
+        Lower colour limit. By default the lower end of the theoretical range of the measure
+        when it is finite (DTF, PDC: 0; imcoh: -1), else 0 (or minus the largest magnitude). On
+        a signed scale it must be minus ``vmax``.
+    vmax : float or "p95", optional
+        Upper colour limit. By default the upper end of the theoretical range when it is finite
+        (DTF, PDC, imcoh: 1), else the data maximum (the largest magnitude on a signed scale).
+        ``"p95"`` takes the 95th percentile of the drawn values. On a signed scale ``vmax`` is
+        the half range. The colour bar has an arrow where drawn values fall outside the limits.
     colorbar : bool
         Add a colour bar.
     label : str, optional
         Colour-bar label; by default the measure, the steps of its provenance that change the
         value range, and the slice, for example ``"PDC, 13-20 Hz"`` or ``"DTF (net direction),
         8-12 Hz"``. A result already reduced over a band (one frequency, the band centre) is
-        named by that band.
+        named by that band, and one reduced over a time span (one time, the span centre) by that
+        span: ``"ADTF, 8-30 Hz, 0-32.5 s"``. An ``abs`` of a signed measure is named
+        ``"magnitude"``: ``"imcoh (magnitude), alpha band"``.
     title : str, optional
         Title above the matrix; none by default.
     annotate : {"auto", True, False}
@@ -747,7 +796,8 @@ def connectivity_grid(
 
     made = ax is None
     if made:
-        _, ax = _pyplot().subplots(layout="constrained")
+        size = {} if colours is None else {"figsize": _GROUPS_FIGSIZE}
+        _, ax = _pyplot().subplots(layout="constrained", **size)
     drawn = _draw_grid(
         ax,
         panel,
@@ -817,6 +867,33 @@ def _check_shared_range(results: Sequence[Connectivity]) -> tuple[float, float] 
     return first_range
 
 
+def _panel_titles(results: Sequence[Connectivity], panels: Sequence[_Panel]) -> list[str]:
+    """Default panel titles: the display names, made distinct where two or more are the same.
+
+    Panels that share a display name are named by their measure (with its derivation) and the
+    slice notes that differ between them; when nothing differs, the plain name stays.
+    """
+    titles = [display_name(conn.provenance.method) for conn in results]
+    for title in dict.fromkeys(titles):
+        group = [index for index, text in enumerate(titles) if text == title]
+        if len(group) < 2:
+            continue
+        notes = [panels[index].notes for index in group]
+        differing = [
+            k
+            for k in range(max(len(entry) for entry in notes))
+            if len({tuple(entry[k : k + 1]) for entry in notes}) > 1
+        ]
+        named = [
+            ", ".join([_measure(results[index]), *(entry[k] for k in differing if k < len(entry))])
+            for index, entry in zip(group, notes, strict=True)
+        ]
+        if len(set(named)) > 1:
+            for index, text in zip(group, named, strict=True):
+                titles[index] = text
+    return titles
+
+
 def connectivity_grids(
     results: Sequence[Connectivity],
     names: Sequence[str] | None = None,
@@ -848,13 +925,17 @@ def connectivity_grids(
         derivation (two DTF net directions; not GC and rPDC, whose ranges are unbounded, nor a
         net direction and a peak frequency).
     names : sequence of str, optional
-        One short title per panel; by default the name of each measure.
+        One short title per panel; by default the name of each measure. When several panels
+        would get the same name, each also names what sets it apart from the others: its
+        derivation or its slice (``"DTF, 22 Hz"`` and ``"DTF, beta band"``).
     ncols : int, optional
         Panels per row; by default up to three.
-    freq, band, time, cmap, vmin, vmax, label, annotate, significance_style, groups, \
-groups_title, group_colours
+    freq, band, time, cmap, vmin, label, annotate, significance_style, groups, groups_title, \
+group_colours
         As in :func:`connectivity_grid`. The colour scale is computed from the values of all
         panels together.
+    vmax : float or "p95", optional
+        As in :func:`connectivity_grid`, over the values of all panels.
     significance : sequence, optional
         One entry per result: a mask, a test result or None.
 
@@ -873,9 +954,8 @@ groups_title, group_colours
     if not results:
         raise ValueError("Give at least one result.")
     count = len(results)
-    if names is None:
-        titles = [display_name(conn.provenance.method) for conn in results]
-    else:
+    titles: list[str] | None = None
+    if names is not None:
         titles = [str(name) for name in names]
         if len(titles) != count:
             raise ValueError(f"names: give one name per result ({count}), got {len(titles)}.")
@@ -888,13 +968,15 @@ groups_title, group_colours
     if ncols is not None and (isinstance(ncols, bool) or int(ncols) != ncols or ncols < 1):
         raise ValueError(f"ncols must be a positive integer, got {ncols!r}.")
     _check_options(annotate, significance_style)
-    value_range = _check_shared_range(results)
+    shared_range = _check_shared_range(results)
     panels = [
         _prepare(conn, freq, band, time, test, groups)
         for conn, test in zip(results, tests, strict=True)
     ]
+    if titles is None:
+        titles = _panel_titles(results, panels)
     scale = grid_scale(
-        np.concatenate([panel.defined for panel in panels]), value_range, vmin=vmin, vmax=vmax
+        np.concatenate([panel.defined for panel in panels]), shared_range, vmin=vmin, vmax=vmax
     )
     colours = None
     if groups is not None:

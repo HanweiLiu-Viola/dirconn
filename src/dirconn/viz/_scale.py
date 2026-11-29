@@ -18,13 +18,15 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["Scale", "grid_scale", "scale_range", "value_range"]
+__all__ = ["Scale", "grid_scale", "magnitude_range", "scale_range", "value_range"]
 
 _SEQUENTIAL = "Reds"
 _DIVERGING = "RdBu_r"
 _PERCENTILE_KEYWORD = "p95"
 # Values within this fraction of max |value| beyond a limit (or below zero) count as on it.
 _RELATIVE_TOLERANCE = 1e-9
+# Where a limit comes from when the data has no defined value (named in error messages).
+_NO_VALUES = "no defined values"
 # Provenance steps after the fit that keep the value range of the measure.
 _RANGE_KEEPING_STEPS = frozenset({"abs", "prepare", "exclude_freqs", "shared_order_selection"})
 _RANGE_KEEPING_REDUCTIONS = frozenset({"reduce_freq", "reduce_time"})
@@ -108,10 +110,26 @@ def scale_range(conn: Any) -> tuple[float, float] | None:
     if current is None:
         return None
     for step in steps:
-        low, high = current
-        if _step_name(step) == "abs" and low < 0:
-            current = (0.0, max(abs(low), abs(high)))
+        if _step_name(step) == "abs":
+            current = magnitude_range(current)
     return current
+
+
+def magnitude_range(value_range: tuple[float, float]) -> tuple[float, float]:
+    """Return the range of the magnitude of values in ``value_range``.
+
+    Parameters
+    ----------
+    value_range : (float, float)
+        A theoretical range ``(lo, hi)``.
+
+    Returns
+    -------
+    (float, float)
+        ``(0, max(|lo|, |hi|))`` for a signed range (``lo < 0``), else ``value_range`` unchanged.
+    """
+    low, high = value_range
+    return (0.0, max(abs(low), abs(high))) if low < 0 else value_range
 
 
 def _step_name(step: Mapping[str, Any]) -> Any:
@@ -149,11 +167,12 @@ def grid_scale(
         Theoretical range of the measure (:func:`scale_range`). ``None`` for an unknown measure:
         it is signed when any defined value is negative, and its limits come from the data.
     vmin : float, optional
-        Lower colour limit. On a diverging scale it must equal minus the half range.
+        Lower colour limit. On a diverging scale it must equal minus the half range (up to a
+        relative difference of ``1e-9``). A 0-d numeric array counts as a number.
     vmax : float or "p95", optional
         Upper colour limit; on a diverging scale the half range, which must be positive.
         ``"p95"`` takes the 95th percentile of the defined values (of their magnitudes on a
-        diverging scale).
+        diverging scale). A 0-d numeric array counts as a number.
 
     Returns
     -------
@@ -169,6 +188,7 @@ def grid_scale(
         differs from minus the half range on a diverging scale, ``vmax`` is not positive on a
         diverging scale, or ``vmax`` is not above ``vmin`` on a sequential scale.
     """
+    vmin, vmax = _scalar(vmin), _scalar(vmax)
     _check_limit("vmin", vmin)
     _check_limit("vmax", vmax)
     values = np.asarray(defined, dtype=float).ravel()
@@ -203,6 +223,13 @@ def grid_scale(
         extend=extend,
         signed=signed,
     )
+
+
+def _scalar(value: Any) -> Any:
+    """Turn a 0-d numeric array (``np.array(0.5)``) into a float; leave anything else as it is."""
+    if isinstance(value, np.ndarray) and value.ndim == 0 and value.dtype.kind in "iuf":
+        return float(value)
+    return value
 
 
 def _check_limit(name: str, value: Any) -> None:
@@ -243,15 +270,18 @@ def _signed_limits(
     elif fixed:
         half = max(abs(theory_low), abs(theory_high))
         source = f"the theoretical range ({theory_low:g}, {theory_high:g})"
-    else:
-        half = float(magnitudes.max()) if values.size else 0.0
+    elif values.size:
+        half = float(magnitudes.max())
         source = "the data maximum |value|"
+    else:
+        half = 0.0
+        source = _NO_VALUES
     if half <= 0:
         source = f"{source}, {half:g} widened to 1"
         half = 1.0
-    if vmin is not None and float(vmin) != -half:
+    if vmin is not None and not math.isclose(float(vmin), -half, rel_tol=_RELATIVE_TOLERANCE):
         raise ValueError(
-            f"A diverging scale is centred on zero: vmin must be {-half:g} (minus the half "
+            f"A diverging scale is centred on zero: vmin must be {-half:.10g} (minus the half "
             f"range, from {source}), got {vmin!r}. Give vmax alone (the half range), or vmin "
             "equal to -vmax."
         )
@@ -280,11 +310,17 @@ def _non_negative_limits(
         high, high_source = float(vmax), "the user vmax"
     elif fixed:
         high, high_source = theory_high, "the theoretical maximum"
+    elif values.size:
+        high, high_source = float(values.max()), "the data maximum"
     else:
-        high = float(values.max()) if values.size else low
-        high_source = "the data maximum"
+        high, high_source = low, _NO_VALUES
     if high <= low:
         user_limit = vmin is not None or (vmax is not None and vmax != _PERCENTILE_KEYWORD)
+        if user_limit and high_source == _NO_VALUES:
+            raise ValueError(
+                f"The colour range is empty: there are no defined values to take vmax from, and "
+                f"vmin is {low:g} ({low_source}). Give vmax as well."
+            )
         if user_limit:
             raise ValueError(
                 f"The colour range is empty: vmax {high:g} ({high_source}) is not above "

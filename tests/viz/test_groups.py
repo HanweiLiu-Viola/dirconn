@@ -226,8 +226,17 @@ class TestDrawGroups:
         expected = [to_rgba(self.colours[g]) for g in ["X", "Y", "Z"]]
         assert [colour(a) for a in left_strips(ax)] == expected  # top row first
         assert [colour(a) for a in top_strips(ax)] == expected  # first column first
-        for artist in strips(ax):
-            assert artist.get_clip_on() is False
+        figure, axes = fig.bbox, ax.get_window_extent()
+        for artist in left_strips(ax):  # clipped: the figure across the strip, the axes along it
+            box = artist.get_clip_box()
+            assert artist.get_clip_on() and box is not None
+            assert (box.x0, box.x1) == pytest.approx((figure.x0, figure.x1))
+            assert (box.y0, box.y1) == pytest.approx((axes.y0, axes.y1))
+        for artist in top_strips(ax):
+            box = artist.get_clip_box()
+            assert artist.get_clip_on() and box is not None
+            assert (box.y0, box.y1) == pytest.approx((figure.y0, figure.y1))
+            assert (box.x0, box.x1) == pytest.approx((axes.x0, axes.x1))
 
     def test_strip_segments_cover_their_groups(self):
         fig, ax = matrix_axes(self.groups)
@@ -314,6 +323,74 @@ class TestDrawGroups:
         assert y0 >= box.y0 - 0.5 and y1 <= box.y1 + 0.5
         assert len(top_strips(ax)) == 3  # all columns are still shown
 
+    @staticmethod
+    def pixel(fig, x, y):
+        """RGB at window position ``(x, y)`` (pixels from the lower left corner)."""
+        rgba = np.asarray(fig.canvas.buffer_rgba())
+        return rgba[int(round(fig.bbox.height - y)), int(round(x)), :3] / 255.0
+
+    def test_a_later_y_limit_does_not_draw_hidden_rows_outside_the_axes(self):
+        fig, ax = matrix_axes(self.groups)
+        _groups.draw_groups(ax, self.groups, self.colours)  # every row is in view
+        ax.set_ylim(1.5, -0.5)  # now only rows 0 and 1 (group X) are shown
+        fig.canvas.draw()
+        centre = (_groups.STRIP_GAP_PT + _groups.STRIP_WIDTH_PT / 2) * fig.dpi / 72
+        x = ax.get_window_extent().x0 - centre
+        visible = self.pixel(fig, x, ax.transData.transform((0, 0.5))[1])
+        assert visible == pytest.approx(to_rgba(self.colours["X"])[:3], abs=0.02)
+        for row in (1.7, 2.0, 2.3):  # group Y, below the axes now (Z is off the figure)
+            y = ax.transData.transform((0, row))[1]
+            assert fig.bbox.y0 < y < ax.get_window_extent().y0
+            hidden = self.pixel(fig, x, y)
+            assert hidden != pytest.approx(to_rgba(self.colours["Y"])[:3], abs=0.1)
+
+    def test_a_later_x_limit_does_not_draw_hidden_columns_outside_the_axes(self):
+        fig, ax = matrix_axes(self.groups)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        ax.set_xlim(-0.5, 1.5)  # only columns 0 and 1 (group X)
+        fig.canvas.draw()
+        centre = (_groups.STRIP_GAP_PT + _groups.STRIP_WIDTH_PT / 2) * fig.dpi / 72
+        y = ax.get_window_extent().y1 + centre
+        visible = self.pixel(fig, ax.transData.transform((0.5, 0))[0], y)
+        assert visible == pytest.approx(to_rgba(self.colours["X"])[:3], abs=0.02)
+        for column, name in ((2, "Y"), (3, "Z")):  # right of the axes now
+            x = ax.transData.transform((column, 0))[0]
+            assert x > ax.get_window_extent().x1
+            hidden = self.pixel(fig, x, y)
+            assert hidden != pytest.approx(to_rgba(self.colours[name])[:3], abs=0.1)
+
+    def test_the_layout_box_of_a_strip_includes_its_stroke(self):
+        fig, ax = matrix_axes(self.groups)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        stroke = _groups.STRIP_WIDTH_PT * fig.dpi / 72
+        box = ax.get_window_extent()
+        for artist in left_strips(ax):
+            tight = artist.get_tightbbox(renderer)
+            assert tight.width == pytest.approx(stroke, abs=0.5)
+            assert tight.x1 == pytest.approx(box.x0 - _groups.STRIP_GAP_PT * fig.dpi / 72, abs=0.5)
+        for artist in top_strips(ax):
+            tight = artist.get_tightbbox(renderer)
+            assert tight.height == pytest.approx(stroke, abs=0.5)
+            assert tight.y1 == pytest.approx(
+                box.y1 + _groups.strip_extent_pt() * fig.dpi / 72, abs=0.5
+            )
+        axes_box = ax.get_tightbbox(renderer)
+        assert axes_box.y1 >= box.y1 + _groups.strip_extent_pt() * fig.dpi / 72 - 0.5
+
+    @pytest.mark.parametrize("layout", [None, "constrained"])
+    def test_x_tick_labels_stay_below_the_matrix(self, layout):
+        fig, ax = matrix_axes(self.groups, layout=layout, labels=LONG_LABELS)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        bottom = ax.get_window_extent().y0
+        labels = [t for t in ax.get_xticklabels() if t.get_text()]
+        assert len(labels) == len(LONG_LABELS)
+        for label in labels:
+            assert label.get_window_extent(renderer).y1 <= bottom
+
     def test_y_tick_marks_do_not_reach_the_strip(self):
         groups = ["X"] * 30 + ["Y"] * 30
         fig, ax = matrix_axes(groups)
@@ -322,6 +399,15 @@ class TestDrawGroups:
         tick_px = ax.yaxis.get_major_ticks()[0].tick1line.get_markersize() * fig.dpi / 72
         strip_x1 = max(extent(a)[2] for a in left_strips(ax))
         assert tick_px <= ax.get_window_extent().x0 - strip_x1 + 1e-6
+
+    def test_a_figure_with_strips_can_be_pickled(self):
+        import pickle
+
+        fig, ax = matrix_axes(self.groups)
+        _groups.draw_groups(ax, self.groups, self.colours)
+        copy = pickle.loads(pickle.dumps(fig))
+        copy.canvas.draw()
+        assert len(strips(copy.axes[0])) == 6
 
     def test_a_group_without_a_colour_is_an_error(self):
         _, ax = matrix_axes(self.groups)

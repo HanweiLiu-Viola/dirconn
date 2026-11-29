@@ -261,6 +261,22 @@ class TestDrawMarks:
         assert stars_of(ax) == []
         assert FADE_LEGEND == "faded: not significant"
 
+    def test_fade_keeps_the_view_of_a_matrix_drawn_with_origin_lower(self):
+        matrix = matrix3()
+        fig, ax = plt.subplots()
+        cmap = matplotlib.colormaps["RdBu_r"]
+        norm = Normalize(-1.0, 1.0)
+        ax.imshow(np.ma.masked_invalid(matrix), cmap=cmap, norm=norm, origin="lower")
+        before = (ax.get_xlim(), ax.get_ylim())
+        assert before[1][0] < before[1][1]  # row 0 at the bottom
+        significant = np.zeros((3, 3), dtype=bool)
+        significant[0, 1] = True
+        draw_cells(
+            ax, matrix, cmap=cmap, norm=norm, numbers=False, significant=significant, mark="fade"
+        )
+        fig.canvas.draw()
+        assert (ax.get_xlim(), ax.get_ylim()) == before
+
     def test_fade_adds_no_patches_for_a_large_matrix(self):
         rng = np.random.default_rng(0)
         matrix = rng.uniform(-1, 1, (40, 40))

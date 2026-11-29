@@ -210,7 +210,7 @@ def draw_cells(
         ``"dot"`` puts a small dot in the centre. ``"fade"`` lays one image over the matrix
         that is white at alpha 0.6 on the non-significant defined cells and transparent
         elsewhere (see :data:`FADE_LEGEND`); numbers stay above it, and a number in a faded cell
-        takes the ink of the faded colour.
+        takes the ink of the faded colour. The view limits of the axes are kept.
     """
     if mark not in MARKS:
         raise ValueError(f"mark must be one of {MARKS}, got {mark!r}.")
@@ -239,6 +239,9 @@ def draw_cells(
         overlay = np.ones((*values.shape, 4))
         overlay[..., 3] = np.where(faded, FADE_ALPHA, 0.0)
         n_rows, n_cols = values.shape
+        # the overlay's extent would flip an autoscaled view of a matrix drawn with
+        # origin="lower"; keep the limits the axes had (and their autoscale setting)
+        xlim, ylim = ax.get_xlim(), ax.get_ylim()
         ax.imshow(
             overlay,
             interpolation="nearest",
@@ -246,6 +249,8 @@ def draw_cells(
             aspect=ax.get_aspect(),
             zorder=FADE_ZORDER,
         )
+        ax.set_xlim(xlim, auto=None)
+        ax.set_ylim(ylim, auto=None)
         colours[faded, :3] = (1.0 - FADE_ALPHA) * colours[faded, :3] + FADE_ALPHA
     luminance = colours[..., :3] @ LUMINANCE
     inks = np.where(luminance < 0.5, "white", "0.1")

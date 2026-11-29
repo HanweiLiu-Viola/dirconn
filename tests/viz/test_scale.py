@@ -423,3 +423,41 @@ def test_non_finite_user_limits_are_refused(bad):
         grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=bad)
     with pytest.raises(ValueError, match="finite"):
         grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=bad)
+
+
+def test_a_vmin_equal_to_minus_the_half_range_up_to_rounding_is_accepted():
+    # 0.1 + 0.2 is 0.30000000000000004: the same half range, written another way
+    scale = grid_scale(np.array([-0.2, 0.1]), (-INF, INF), vmin=-(0.1 + 0.2), vmax=0.3)
+    assert (scale.vmin, scale.vmax) == (pytest.approx(-0.3), pytest.approx(0.3))
+
+
+def test_a_wrong_vmin_message_writes_the_expected_value_in_full():
+    with pytest.raises(ValueError, match=r"vmin must be -0\.123456789 "):
+        grid_scale(np.array([-0.05, 0.123456789]), (-INF, INF), vmin=-0.1)
+
+
+@pytest.mark.parametrize("value_range", [None, (0.0, INF)])
+def test_no_defined_values_and_a_user_vmin_name_no_defined_values(value_range):
+    with pytest.raises(ValueError, match="no defined values") as error:
+        grid_scale(np.array([np.nan]), value_range, vmin=0.5)
+    assert "data maximum" not in str(error.value)
+
+
+def test_no_defined_values_on_an_unbounded_signed_scale_name_no_defined_values():
+    with pytest.raises(ValueError, match="no defined values") as error:
+        grid_scale(np.array([]), (-INF, INF), vmin=-0.5)
+    assert "data maximum" not in str(error.value)
+
+
+def test_zero_dimensional_arrays_are_accepted_as_limits():
+    scale = grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmin=np.array(0.05), vmax=np.array(0.5))
+    assert (scale.vmin, scale.vmax) == (0.05, 0.5)
+    assert isinstance(scale.vmin, float) and isinstance(scale.vmax, float)
+    signed = grid_scale(np.array([-0.1, 0.2]), (-1.0, 1.0), vmax=np.float32(0.5))
+    assert (signed.vmin, signed.vmax) == (-0.5, 0.5)
+
+
+@pytest.mark.parametrize("bad", [np.array([0.5]), np.array(True), np.array("p95")])
+def test_arrays_that_are_not_one_real_number_are_still_refused(bad):
+    with pytest.raises((TypeError, ValueError)):
+        grid_scale(np.array([0.1, 0.2]), (0.0, 1.0), vmax=bad)
