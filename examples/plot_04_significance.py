@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 import dirconn
-from dirconn import GC, Connectivity, Edge, Network, dk_node
+from dirconn import GC, Edge, Network, dk_node
 from dirconn.simulation import NodeDynamics, simulate
 
 QUICK = os.environ.get("DIRCONN_QUICK") == "1"  # the tests set this; readers get the full version
@@ -118,18 +118,17 @@ print("cells below 0.05:", counts)
 significant = surrogate.significant()  # fdr_bh at alpha = 0.05
 
 # %%
-# The result in three pictures: the value, which cells are significant, and the truth.
-significant_map = Connectivity.from_array(
-    np.where(np.isfinite(observed), significant[:, :, 0, 0].astype(float), np.nan),
-    source=surrogate.observed.source,
-    provenance=surrogate.observed.provenance,
+# The result as a picture, next to the truth. ``significance=`` takes the test result and marks
+# with a ``*`` the cells that ``significant()`` declares significant (FDR, 0.05).
+left, right = surrogate.observed.plot(
+    kind="truth_comparison", truth=sim.truth, significance=surrogate
 )
-fig, axes = plt.subplots(1, 3, figsize=(13.0, 4.2), layout="constrained")
-surrogate.observed.plot(ax=axes[0])
-significant_map.plot(ax=axes[1], vmin=0.0, vmax=1.0, colorbar=False)
-sim.truth.plot(ax=axes[2], colorbar=False)
-axes[1].set_title("significant (FDR, 0.05)")
-axes[2].set_title("truth")
+
+# %%
+# The two true connections (dark grey on the left) have by far the largest values and both carry a
+# ``*``. The four other cells stay below 0.01. Whether the test marks some of them as well differs
+# between the two versions of this tutorial: none with the 30 s recording of the quick version,
+# three with the full 120 s. The next section looks at what such marks mean.
 
 # %%
 # A significant value is not necessarily a large one

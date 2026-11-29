@@ -104,16 +104,20 @@ print(pd.DataFrame(rows).round(3).to_string(index=False))
 
 # %%
 # The whole matrix of a band, next to the truth for that band. ``sim.truth_at`` gives the truth on
-# the frequency axis of the estimate; inside the band it is 1, and the mean over the band is
-# drawn.
+# the frequency axis of the estimate; inside the band it is 1. The truth panel shows a connection
+# that is present in the band in dark grey and no connection in white; the estimate panel shows
+# the mean PDC over the band, on the fixed scale of PDC from 0 to 1, and its colour bar names the
+# measure and the band.
 pdc = results["PDC"]
 left, right = pdc.plot(kind="truth_comparison", truth=sim.truth_at(freqs=pdc.freqs), band="alpha")
-left.figure.suptitle("PDC in the alpha band")
 
 # %%
-# The estimate shows the influence of A on B, as the truth does, and the cells of region C, which
-# is not connected to anything, stay low. The diagonal is left empty in every matrix, also where a
-# measure defines it: the share of a region's own activity is not a connection between regions.
+# The rows and columns are A, B and C in that order. The one true connection, A to B, is the only
+# cell that stands out (about 0.3, as in the table above); every other cell, among them all those
+# of region C, which is not connected to anything, stays near 0. On the scale from 0 to 1 even the
+# true connection has a light colour, so read the number in the cell as well. The diagonal is light
+# grey in every matrix, also where a measure defines it: the share of a region's own activity is
+# not a connection between regions.
 
 # %%
 # Limitations
