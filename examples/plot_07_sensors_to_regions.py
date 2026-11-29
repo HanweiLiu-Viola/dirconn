@@ -124,7 +124,7 @@ print(table.round(3))
 # %%
 # With the regions' own series the one real influence is the only cell that stands out. With the
 # regions estimated from the sensors, the real influence is about half as strong, and three cells
-# that are not real stand out: Z -> Y, the largest of all, which points *into* Y, which nothing
+# that are not real stand out: Z -> Y, the largest in that panel, which points *into* Y, which nothing
 # drives, and X -> Y and Y -> X, between X and Y in both directions.
 
 # %%

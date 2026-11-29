@@ -39,6 +39,7 @@ from dirconn.viz import connectivity_grids
 
 QUICK = os.environ.get("DIRCONN_QUICK") == "1"  # the tests set this; readers get the full version
 SEED = 0
+FIGSIZE = (12.0, 6.0)  # inches
 print(f"dirconn {dirconn.__version__}, numpy {np.__version__}")
 
 
@@ -64,7 +65,8 @@ def estimate(data, *, conditional):
 
 def show(estimates):
     """One panel per estimate, named by its label, on one shared colour scale."""
-    connectivity_grids(list(estimates.values()), names=list(estimates))
+    # larger than the default figure: the region names are long, and the cells hold numbers
+    connectivity_grids(list(estimates.values()), names=list(estimates), figsize=FIGSIZE)
 
 
 def values_table(estimates, cells):
@@ -126,8 +128,8 @@ print(
 # %%
 # Both estimators show the two true connections strongly, and the cells of D stay near 0 in both.
 # Again the pairwise estimator reports an influence between the two regions that share a driver,
-# from B to C, and the conditional one, which has the driver in the model, does not: its other
-# cells stay below 0.01.
+# from B to C and, weaker, from C to B, and the conditional one, which has the driver in the
+# model, does not: its other cells stay below 0.01.
 
 # %%
 # A driver you did not record
@@ -152,18 +154,24 @@ print(
 )
 
 # %%
-# Both estimators show the true connection, A to C, as the largest value. Both also report an
-# influence from A to B, which have no connection and share a hidden driver; it is smaller than A
-# to C but clearly above zero. The pairwise estimator also shows B to C, which is no connection
-# either. Conditioning cannot help, because H is not among the recorded regions.
+# Both estimators show the true connection, A to C, as the largest value. Both also link A and
+# B, which have no connection and share a hidden driver, in both directions: A to B and B to A.
+# Both are smaller than A to C but clearly above zero. The pairwise estimator also shows B to C,
+# which is no connection either. Conditioning cannot help, because H is not among the recorded
+# regions.
 #
 # The control that shows where it comes from needs the one thing a real recording does not have:
 # the hidden region. Here we have it, because we simulated it. With H in the data, the conditional
-# estimator removes the influence between A and B:
+# estimator removes the influence between A and B, in both directions:
 with_hidden = {"conditional, H recorded": estimate(all_regions, conditional=True)}
 print(
     values_table(
-        with_hidden, {"A -> B (no such influence)": (A, B), "H -> A (real)": (H, A)}
+        with_hidden,
+        {
+            "A -> B (no such influence)": (A, B),
+            "B -> A (no such influence)": (B, A),
+            "H -> A (real)": (H, A),
+        },
     ).round(3)
 )
 

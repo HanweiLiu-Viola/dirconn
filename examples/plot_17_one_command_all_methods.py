@@ -190,7 +190,9 @@ print(edges.to_string(index=False))
 # The true influences are precuneus -> postcentral and postcentral -> STN; the pair precuneus ->
 # STN is indirect, and superiorfrontal is not connected. For every tested method, the beta-low
 # band (13-20 Hz; ``broadband`` for gc, which has no frequency axis) of subject 01 as a matrix,
-# read from the result file (``_conn.nc``), with the decisions of the edge table marked by ``*``.
+# read from the result file (``_conn.nc``), with the decisions of the edge table marked by ``*``:
+# FDR-BH at 0.05 (the defaults of ``[statistics]``) over the 12 directed pairs of one method and
+# one band.
 # The values of different methods are on different scales and mean different things (a share of a
 # spectrum, a variance ratio, a coherence), so every panel has its own colour bar, which names the
 # method and the band; compare where each method puts its largest values, not the numbers. imcoh

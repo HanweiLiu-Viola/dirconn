@@ -42,12 +42,12 @@ linear, _ = dirconn.coupled_nonlinear(N_TIMES, sfreq=SFREQ, seed=SEED, coupling=
 # %%
 # Granger causality and transfer entropy side by side
 # ---------------------------------------------------
-# The only true connection is X -> Y. Both measures are in nats, but they cannot share a colour
-# bar, so each panel has its own scale: compare the numbers in the cells, not the colours. The
-# Granger panel stops below 0.001, so its darkest cell is still next to nothing. Transfer entropy
-# is drawn red and blue around zero, because the nearest-neighbour estimate can be negative. On
-# the quadratic coupling Granger causality from X to Y is about zero; transfer entropy shows X ->
-# Y strongly, and none of the five uncoupled pairs comes close:
+# The only true connection is X -> Y. Both measures are in nats, but dirconn draws different
+# measures with separate colour bars, so each panel has its own scale: compare the numbers in the
+# cells, not the colours. The Granger panel stops below 0.001, so its darkest cell is still next
+# to nothing. Transfer entropy is drawn on a scale centred on zero, because the nearest-neighbour
+# estimate can be negative. On the quadratic coupling Granger causality from X to Y is about zero;
+# transfer entropy shows X -> Y strongly, and none of the five uncoupled pairs comes close:
 gc_quadratic = GC(order="bic", check_order_stability=False).fit(quadratic)
 te_quadratic = TE(mode="pairwise").fit(quadratic)
 fig, axes = plt.subplots(1, 2, figsize=(10.0, 4.2), layout="constrained")

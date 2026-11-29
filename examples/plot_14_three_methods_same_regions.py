@@ -136,8 +136,8 @@ for method in methods:
     # the averaged adaptive DTF keeps one frequency and one time point; the colour bar names them
     where = {"freq": pair[0].freqs[0]} if pair[0].is_frequency_resolved else {}
     where |= {"time": pair[0].times[0]} if pair[0].is_time_resolved else {}
-    axes = connectivity_grids(pair, names=list(results), **where)
-    axes[0].figure.set_size_inches(12.0, 6.0)  # room for the ten region names
+    # a larger figure than the default: room for the ten region names
+    connectivity_grids(pair, names=list(results), figsize=(12.0, 6.0), **where)
 
 # %%
 # How many true influences are among the largest values? For each result, the fifteen pairs with
