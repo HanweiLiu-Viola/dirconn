@@ -119,11 +119,13 @@ All notable changes to dirconn are listed here. The format follows
 - `dirconn.viz.plot(conn, kind=...)`, the dispatcher behind `Connectivity.plot`, and
   `dirconn.viz.PLOT_KINDS`.
 - `dirconn.viz.connectivity_grids`: several results side by side on one shared colour bar, one
-  short title per panel (`names`, by default the name of each measure), up to three panels per row
-  (`ncols`), the slice and grid options of `connectivity_grid` for all panels and one
-  `significance` entry per result. Results share a bar only when their theoretical ranges are the
-  same and finite (DTF and PDC: 0 to 1), or when they are the same measure with the same
-  derivation; any other combination (GC and rPDC, both 0 to inf; GC and TE) raises a `ValueError`.
+  short title per panel (`names`, by default the name of each measure; panels that would get the
+  same name also name the slice that sets them apart, `"DTF, 21.5 Hz"` and `"DTF, beta band"`), up
+  to three panels per row (`ncols`), the slice and grid options of `connectivity_grid` for all
+  panels and one `significance` entry per result. Results share a bar only when their theoretical
+  ranges are the same and finite (DTF and PDC: 0 to 1), or when they are the same measure with the
+  same derivation; any other combination (GC and rPDC, both 0 to inf; GC and TE) raises a
+  `ValueError`.
 - New `connectivity_grid` parameters, also taken by `Connectivity.plot`: `annotate` (the value in
   each cell; `"auto"` up to 6 nodes), `significance` (a boolean mask, or a test result whose FDR-BH
   mask at its own `alpha` is used and named in the legend; the slice drawn is taken from the mask
@@ -134,6 +136,8 @@ All notable changes to dirconn are listed here. The format follows
   `group_colours` (by default the Yeo-7 colours when every group is a Yeo-7 network, else the
   Okabe-Ito palette), `title`, `label` (replaces the colour-bar label) and `vmax="p95"` (the 95th
   percentile of the drawn values, with an arrow on the colour bar).
+- `connectivity_grids(..., figsize=)`: the figure size in inches; by default 3.4 in per column
+  plus 1.6 in by 3.2 in per row plus 0.8 in, as before.
 - `truth_comparison` passes its other keyword arguments to `connectivity_grid` for the estimate
   panel (`significance`, `annotate`, `vmax`, `groups`, ...); with `groups` both panels are reordered
   and marked in the same colours.
@@ -229,7 +233,12 @@ All notable changes to dirconn are listed here. The format follows
   documentation writes it (`gPDC`, `rPDC`), the steps of its history that change the value range,
   and the slice: `"PDC, 13-20 Hz"`, `"DTF (net direction), 8-12 Hz"`. A result already reduced over
   a band (one frequency, the band centre) drawn with `freq=` is named by its band instead of the
-  centre frequency; the title of `network_graph` names it the same way.
+  centre frequency, and one reduced over a time span (one time point, the span centre) drawn with
+  `time=` by its span: `"ADTF, 8-30 Hz, 0-32.5 s"`. An `abs` of a measure with a signed range is
+  named `magnitude` (`"imcoh (magnitude), alpha band"`); an `abs` of a non-negative measure is not
+  named. The title of `network_graph` names the slice the same way.
+- The title of `network_graph` names the measure as the documentation writes it (`"ADTF, ..."`,
+  was `"adtf, ..."`).
 - The diagonal of a `connectivity_grid` whose sources and targets are the same nodes is light grey
   and outside the colour scale; other undefined cells are hatched and the legend says so (before,
   both showed the same grey background).
