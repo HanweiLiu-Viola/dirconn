@@ -52,12 +52,16 @@ def _check_grid(ax, expected):
     assert ax.get_ylabel() == "source" and ax.get_xlabel() == "target"
 
 
+def image_bar_label(ax):
+    return ax.images[0].colorbar.ax.get_ylabel()
+
+
 def test_trgc_grid(data):
     result = _fit(TRGC(order=2, check_order_stability=False), data)
     ax = result.plot(kind="connectivity_grid")
     _check_grid(ax, result.values[:, :, 0, 0])
     assert result.values[0, 1, 0, 0] > 0  # the true edge A -> B is positive, row A column B
-    assert "trgc" in ax.get_title()
+    assert image_bar_label(ax) == "TRGC"
 
 
 def test_psi_grid_at_its_band(data):
@@ -65,7 +69,7 @@ def test_psi_grid_at_its_band(data):
     ax = result.plot(kind="connectivity_grid", freq=11.0)
     _check_grid(ax, result.values[:, :, 0, 0])
     assert result.values[0, 1, 0, 0] > 0
-    assert "11 Hz" in ax.get_title()
+    assert image_bar_label(ax) == "PSI, 11 Hz"
 
 
 def test_imcoh_grid_over_a_band(data):

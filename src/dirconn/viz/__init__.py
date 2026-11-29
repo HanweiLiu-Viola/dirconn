@@ -29,7 +29,12 @@ from dirconn.viz.brain import (
     yeo_networks,
 )
 from dirconn.viz.graphs import network_graph
-from dirconn.viz.matrices import connectivity_grid, time_frequency, truth_comparison
+from dirconn.viz.matrices import (
+    connectivity_grid,
+    connectivity_grids,
+    time_frequency,
+    truth_comparison,
+)
 from dirconn.viz.spectra import directed_spectrum
 
 __all__ = [
@@ -39,6 +44,7 @@ __all__ = [
     "YEO_NETWORKS",
     "chord_diagram",
     "connectivity_grid",
+    "connectivity_grids",
     "degree_imbalance_map",
     "directed_spectrum",
     "dominant_networks",

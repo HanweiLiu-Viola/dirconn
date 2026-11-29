@@ -56,6 +56,16 @@ def drawn(ax):
     return ax.images[0].get_array()
 
 
+def bar_label(ax):
+    return ax.images[0].colorbar.ax.get_ylabel()
+
+
+@pytest.fixture
+def signed_prov():
+    """A signed measure with an unbounded range: the colour limits come from the data."""
+    return Provenance(method="trgc", parameters={"order": 2}, model_order=2, seed=0)
+
+
 def labels(axis_ticklabels):
     return [t.get_text() for t in axis_ticklabels]
 
@@ -104,11 +114,14 @@ class TestUndefinedCells:
         cmap = ax.images[0].get_cmap()
         assert cmap(np.ma.masked)[3] == 0.0  # the "bad" colour has alpha 0
 
-    def test_empty_cells_are_grey_so_they_differ_from_a_cell_whose_value_is_zero(self, prov):
+    def test_the_diagonal_is_grey_so_it_differs_from_a_cell_whose_value_is_zero(self, prov):
         ax = square(prov, np.array([[0.0, 0.0, 0.3], [0.2, 0.0, 0.0], [0.1, 0.4, 0.0]])).plot()
         image = ax.images[0]
-        zero_cell = image.get_cmap()(image.norm(0.0))
-        assert matplotlib.colors.to_rgba(ax.get_facecolor()) != zero_cell
+        zero_cell = np.asarray(image.get_cmap()(image.norm(0.0)))
+        (diagonal,) = [im for im in ax.images if im.get_gid() == "grid-diagonal"]
+        grey = np.asarray(diagonal.get_array())[0, 0]
+        assert grey[3] == 1.0
+        assert not np.allclose(grey, zero_cell)
 
     def test_a_result_with_nothing_defined_is_an_error(self, prov):
         conn = rectangular(prov, np.full((2, 3), np.nan))
@@ -122,27 +135,27 @@ class TestColourScale:
         norm = ax.images[0].norm
         assert norm.vmin == 0.0
         assert norm.vmax == pytest.approx(0.9)
-        assert ax.images[0].get_cmap().name == "Blues"
+        assert ax.images[0].get_cmap().name.startswith("Reds")
 
-    def test_negative_values_use_a_diverging_scale_centred_on_zero(self, prov):
+    def test_negative_values_use_a_diverging_scale_centred_on_zero(self, signed_prov):
         values = np.array([[0.0, -0.2, 0.5], [0.1, 0.0, -0.1], [0.3, 0.4, 0.0]])
-        ax = square(prov, values).plot()
+        ax = square(signed_prov, values).plot()
         image = ax.images[0]
         assert image.norm.vmin == -image.norm.vmax
         assert image.norm.vmax == pytest.approx(0.5)
-        assert image.get_cmap().name == "RdBu_r"
+        assert image.get_cmap().name.startswith("RdBu_r")
         assert image.norm(0.0) == pytest.approx(0.5)  # zero is the middle colour
 
-    def test_a_given_vmax_is_the_half_range_of_a_diverging_scale(self, prov):
+    def test_a_given_vmax_is_the_half_range_of_a_diverging_scale(self, signed_prov):
         values = np.array([[0.0, -0.2, 0.5], [0.1, 0.0, -0.1], [0.3, 0.4, 0.0]])
-        ax = square(prov, values).plot(vmax=1.0)
+        ax = square(signed_prov, values).plot(vmax=1.0)
         assert ax.images[0].norm.vmin == -1.0
         assert ax.images[0].norm.vmax == 1.0
 
-    def test_a_vmin_that_would_move_the_centre_is_refused(self, prov):
+    def test_a_vmin_that_would_move_the_centre_is_refused(self, signed_prov):
         values = np.array([[0.0, -0.2, 0.5], [0.1, 0.0, -0.1], [0.3, 0.4, 0.0]])
         with pytest.raises(ValueError, match="centred"):
-            square(prov, values).plot(vmin=-0.2, vmax=1.0)
+            square(signed_prov, values).plot(vmin=-0.2, vmax=1.0)
 
     def test_limits_can_be_fixed_for_non_negative_values(self, prov):
         ax = square(prov).plot(vmin=0.0, vmax=2.0)
@@ -167,8 +180,10 @@ class TestAxesAndFigure:
         without = square(prov).plot(colorbar=False)
         assert len(without.figure.axes) == 1
 
-    def test_the_title_names_the_method(self, prov):
-        assert "gc" in square(prov).plot().get_title()
+    def test_the_colour_bar_names_the_method_and_there_is_no_title(self, prov):
+        ax = square(prov).plot()
+        assert bar_label(ax) == "GC"
+        assert ax.get_title() == ""
 
     def test_plotting_does_not_change_the_result(self, prov):
         conn = square(prov)
@@ -188,13 +203,13 @@ class TestFrequencyAndTimeAxes:
         np.testing.assert_array_equal(
             np.ma.getdata(drawn(ax)), conn.values[:, :, 1, 0]
         )  # 8 Hz is nearer than 12 Hz
-        assert "8 Hz" in ax.get_title()
+        assert "8 Hz" in bar_label(ax)
 
     def test_freq_rounds_up_when_the_upper_bin_is_nearer(self, prov):
         conn = spectrum(prov)
         ax = conn.plot(freq=11.0)  # 12 Hz is nearer than 8 Hz; a floor would give 8 Hz
         np.testing.assert_array_equal(np.ma.getdata(drawn(ax)), conn.values[:, :, 2, 0])
-        assert "12 Hz" in ax.get_title()
+        assert "12 Hz" in bar_label(ax)
 
     def test_freq_outside_the_axis_is_refused_not_clipped(self, prov):
         with pytest.raises(ValueError, match="outside"):
@@ -205,7 +220,7 @@ class TestFrequencyAndTimeAxes:
         ax = conn.plot(band="alpha")
         expected = conn.reduce_freq("alpha").values[:, :, 0, 0]
         np.testing.assert_allclose(np.ma.getdata(drawn(ax)), expected)
-        assert "alpha" in ax.get_title()
+        assert "alpha" in bar_label(ax)
 
     def test_freq_and_band_together_are_refused(self, prov):
         with pytest.raises(ValueError, match="not both"):
@@ -225,13 +240,13 @@ class TestFrequencyAndTimeAxes:
         conn = moving(prov)
         ax = conn.plot(time=0.6)
         np.testing.assert_array_equal(np.ma.getdata(drawn(ax)), conn.values[:, :, 0, 1])
-        assert "0.5 s" in ax.get_title()
+        assert "0.5 s" in bar_label(ax)
 
     def test_time_rounds_up_when_the_later_point_is_nearer(self, prov):
         conn = moving(prov)
         ax = conn.plot(time=0.9)  # 1.0 s is nearer than 0.5 s
         np.testing.assert_array_equal(np.ma.getdata(drawn(ax)), conn.values[:, :, 0, 2])
-        assert "1 s" in ax.get_title()
+        assert "1 s" in bar_label(ax)
 
     def test_time_outside_the_axis_is_refused(self, prov):
         with pytest.raises(ValueError, match="outside"):

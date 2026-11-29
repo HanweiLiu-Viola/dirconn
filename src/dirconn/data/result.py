@@ -318,13 +318,20 @@ class Connectivity:
             ``"time_frequency"`` and ``"network_graph"``.
 
             ``"connectivity_grid"``: one ``(source, target)`` matrix, row ``i`` source ``i`` and
-            column ``j`` target ``j``, the diagonal left empty, also where an estimator defines it.
-            A frequency-resolved result needs ``freq`` (Hz, the nearest bin) or ``band`` (a name
-            from ``BANDS`` or ``(fmin, fmax)``, the mean over the band); a time-resolved result
-            needs ``time`` (s, the nearest point).
-            Other options: ``ax``, ``cmap``, ``vmin``, ``vmax`` and ``colorbar``. Values that are
-            all non-negative use a sequential scale from 0; otherwise the scale is diverging and
-            centred on 0 (``vmax`` is then the half range). Complex values are refused.
+            column ``j`` target ``j``, the diagonal light grey, also where an estimator defines
+            it, and other undefined cells hatched. A frequency-resolved result needs ``freq`` (Hz,
+            the nearest bin) or ``band`` (a name from ``BANDS`` or ``(fmin, fmax)``, the mean
+            over the band); a time-resolved result needs ``time`` (s, the nearest point).
+            A non-negative measure is drawn in ``Reds`` from 0, a signed one in ``RdBu_r``
+            centred on 0 (``vmax`` is then the half range); the range is the theoretical one when
+            it is finite (DTF, PDC: 0 to 1), else the data range; ``vmax="p95"`` takes the 95th
+            percentile. No title unless ``title=``; the colour bar names the measure and the
+            slice (``label=`` replaces it). Numbers (``annotate``), significance marks
+            (``significance=`` a mask or a test result, ``significance_style``) and tick labels
+            follow the number of nodes. ``groups=`` (node -> group) orders and marks groups.
+            Other options: ``ax``, ``cmap``, ``vmin``, ``colorbar``, ``groups_title``,
+            ``group_colours``; see :func:`dirconn.viz.connectivity_grid`. Complex values are
+            refused.
 
             ``"directed_spectrum"``: both directions of one pair over frequency (``source=``,
             ``target=``, and ``time=`` for a time-resolved result); needs a frequency axis.
@@ -332,7 +339,9 @@ class Connectivity:
             ``"truth_comparison"``: the truth (left) and the estimate (right) as two matrices.
             ``truth=`` is a :class:`Connectivity` on the same nodes and axes, for example
             ``SimulatedData.truth_at(freqs=est.freqs, times=est.times)``; ``freq``, ``band`` and
-            ``time`` apply to both panels; ``ax`` is a pair of axes.
+            ``time`` apply to both panels; ``ax`` is a pair of axes. The truth is two colours
+            (no connection white, true connection dark grey) with a legend; the estimate follows
+            the ``"connectivity_grid"`` rules and takes its options. No titles.
 
             ``"time_frequency"``: one pair as a panel with frequency on the vertical and time on
             the horizontal axis (``source=``, ``target=``); needs at least two frequencies and two

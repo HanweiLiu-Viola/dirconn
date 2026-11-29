@@ -138,8 +138,8 @@ class TestTruthComparison:
         np.testing.assert_array_equal(
             np.ma.getdata(right.images[0].get_array()), estimate.values[:, :, 0, 0]
         )
-        assert left.get_title() == "truth"
-        assert "pdc" in right.get_title()
+        assert left.get_title() == "" and right.get_title() == ""  # no titles above the panels
+        assert right.images[0].colorbar.ax.get_ylabel() == "PDC"
 
     def test_the_two_panels_share_one_figure_and_the_same_cell_order(self, prov):
         sim = simulated_chain()
@@ -167,7 +167,7 @@ class TestTruthComparison:
         np.testing.assert_array_equal(
             np.ma.getdata(left.images[0].get_array()), truth.values[:, :, 2, 0]
         )
-        assert "6 Hz" in right.get_title()
+        assert right.images[0].colorbar.ax.get_ylabel() == "PDC, 6 Hz"
 
     def test_nodes_that_differ_between_truth_and_estimate_are_refused(self, prov):
         sim = simulated_chain()
