@@ -164,7 +164,8 @@ it at run time. The image is checked against the published validation numbers wi
 If you use dirconn, please cite the version you used; the metadata are in
 [CITATION.cff](CITATION.cff), and every release gets a DOI on Zenodo. The DOI
 [10.5281/zenodo.24036991](https://doi.org/10.5281/zenodo.24036991) always resolves to the latest
-version; the Zenodo page lists the DOI of each version (0.1.0:
+version; the Zenodo page lists the DOI of each version (0.2.0:
+[10.5281/zenodo.24687075](https://doi.org/10.5281/zenodo.24687075); 0.1.0:
 [10.5281/zenodo.24036992](https://doi.org/10.5281/zenodo.24036992)).
 
 ## Author and licence

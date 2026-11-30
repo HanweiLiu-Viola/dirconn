@@ -9,6 +9,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24036991
     description: All versions (resolves to the latest)
+  - type: doi
+    value: 10.5281/zenodo.24687075
+    description: Version 0.2.0
 authors:
   - family-names: Liu
     given-names: Hanwei
