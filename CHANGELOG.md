@@ -6,6 +6,8 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - `dirconn-bids`, a command line following the BIDS App convention, at the participant level:
@@ -298,5 +300,6 @@ All notable changes to dirconn are listed here. The format follows
   GitHub Pages, and a release workflow that publishes to TestPyPI and PyPI with Trusted
   Publishing.
 
-[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.1.0
