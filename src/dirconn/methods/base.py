@@ -646,13 +646,18 @@ def input_hash(data: TimeSeries) -> str:
     return array_hash(np.frombuffer("".join(parts).encode(), dtype=np.uint8))
 
 
+_CONTRAST_CITATIONS = ("Haufe_2013", "Winkler_2016")
+"""References of the time-reversed contrast, added to those of the method it is built from."""
+
+
 def contrast_info(info: MethodInfo, name: str) -> MethodInfo:
     """Return the description of the time-reversed contrast of the method ``info`` describes.
 
     The contrast ``(F - F^T) - (R - R^T)`` of a result ``F`` on the data and ``R`` on the
     time-reversed data (:func:`dirconn.methods.time_reversal.time_reversed_contrast`) is directed,
-    antisymmetric and signed, unbounded, and a control measure; the other fields are those of
-    ``info``.
+    antisymmetric and signed, unbounded, and a control measure. Its citations are those of
+    ``info`` followed by Haufe et al. (2013) and Winkler et al. (2016); the other fields are those
+    of ``info``.
 
     Parameters
     ----------
@@ -674,6 +679,10 @@ def contrast_info(info: MethodInfo, name: str) -> MethodInfo:
         report_kind="control",
         value_range=(-math.inf, math.inf),
         backend=f"time-reversed contrast of {info.name}",
+        citations=(
+            *info.citations,
+            *(key for key in _CONTRAST_CITATIONS if key not in info.citations),
+        ),
     )
 
 
@@ -682,9 +691,12 @@ def method_info(name: str) -> MethodInfo | None:
 
     A result records only its method name (``provenance.method``); this finds the description
     of that method among the estimator classes that are loaded, for code that reads results,
-    such as the plots. A name that no class has but that is ``<m>tr`` for a method ``m`` that
-    supports time reversal resolves to :func:`contrast_info` of ``m``. Returns ``None`` for any
-    other name.
+    such as the plots. A name that no class has but that is the name of the time-reversed
+    contrast of a method ``m`` that supports time reversal resolves to :func:`contrast_info` of
+    ``m``. That name is ``"<m>tr"``, except for gc whose contrast is ``"trgc"`` (the
+    :class:`~dirconn.methods.time_reversal.TRGC` class, found first), so ``"gctr"`` does not
+    resolve; :func:`dirconn.methods.time_reversal.contrast_desc` follows the same rule. Returns
+    ``None`` for any other name.
     """
     stack: list[type] = list(Estimator.__subclasses__())
     while stack:
@@ -695,6 +707,7 @@ def method_info(name: str) -> MethodInfo | None:
             return info
     if name.endswith("tr") and len(name) > 2:
         base = method_info(name[:-2])
-        if base is not None and base.supports_time_reversal:
+        # the contrast of gc is "trgc", every other contrast "<m>tr" (as contrast_desc)
+        if base is not None and base.supports_time_reversal and base.name != "gc":
             return contrast_info(base, name)
     return None

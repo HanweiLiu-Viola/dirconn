@@ -9,11 +9,13 @@ import pytest
 from scipy.signal import lfilter
 
 from dirconn import DTF, GC, SSGC, Connectivity, DirconnWarning, TimeSeries
-from dirconn.methods.base import Estimator, MethodInfo, method_info
+from dirconn.data.provenance import Provenance
+from dirconn.methods.base import Estimator, MethodInfo, contrast_info, method_info
 from dirconn.methods.registry import REGISTRY
 from dirconn.methods.time_reversal import (
     TRGC,
     TimeReversalAsymmetry,
+    contrast_desc,
     reverse_time,
     time_reversal_asymmetry,
     time_reversed_contrast,
@@ -322,7 +324,7 @@ def test_gc_contrast_equals_trgc_bitwise():
     ts = TimeSeries.from_array(np.vstack([_lagged_var(1, n_times=3000)[0], noise]), SFREQ)
     forward = _fit(GC(order=3), ts)
     backward = _fit(GC(order=3), reverse_time(ts))
-    contrast = time_reversed_contrast(forward, backward, name="trgc")
+    contrast = time_reversed_contrast(forward, backward=backward, name="trgc")
     expected = _fit(TRGC(order=3), ts)
     assert np.array_equal(contrast.values, expected.values, equal_nan=True)
     assert contrast.provenance.method == "trgc"
@@ -377,16 +379,50 @@ def test_contrast_refuses_unsupported_or_mismatched_results():
         time_reversed_contrast(_fit(dtf, ts), _fit(dtf, back))
     ssgc = SSGC(order=2, freqs=[5.0, 10.0], check_order_stability=False, check_whiteness=False)
     other = SSGC(order=2, freqs=[5.0, 20.0], check_order_stability=False, check_whiteness=False)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="freqs"):
         time_reversed_contrast(_fit(ssgc, ts), _fit(other, back))
     gc = GC(order=2, check_order_stability=False, check_whiteness=False)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="same method"):
         time_reversed_contrast(_fit(gc, ts), _fit(ssgc, back))
+    order5 = SSGC(order=5, freqs=[5.0, 10.0], check_order_stability=False, check_whiteness=False)
+    with pytest.raises(ValueError, match=r"order 2.*order 5"):
+        time_reversed_contrast(_fit(ssgc, ts), _fit(order5, back))
+    a = _stub_result(("a", "b"))
+    with pytest.raises(ValueError, match="source"):
+        time_reversed_contrast(a, _stub_result(("b", "a")))
+    with pytest.raises(ValueError, match="times"):
+        time_reversed_contrast(a, _stub_result(("a", "b"), times=[0.0, 0.5, 1.0]))
+    with pytest.raises(ValueError, match="time reversal"):
+        time_reversed_contrast(_stub_result(method="nosuch"), _stub_result(method="nosuch"))
+
+
+def _stub_result(names=("a", "b"), *, method="gc", times=None):
+    """A GC-like result built directly, to vary one property at a time."""
+    n_times = 1 if times is None else len(times)
+    values = np.arange(4.0 * n_times).reshape(2, 2, 1, n_times)
+    provenance = Provenance(method=method, model_order=2)
+    return Connectivity.from_array(values, source=names, times=times, provenance=provenance)
 
 
 def test_method_info_resolves_contrast_names():
     info = method_info("ssgctr")
     assert info is not None
     assert info.directed and info.antisymmetric and info.signed
+    assert info.report_kind == "control"
+    assert info.frequency_resolved is True
+    assert info.value_range == (-np.inf, np.inf)
+    assert info.citations == (*SSGC.info.citations, "Haufe_2013", "Winkler_2016")
     assert method_info("dtftr") is None
     assert method_info("trgc") is TRGC.info
+
+
+def test_method_info_resolves_exactly_the_names_contrast_desc_gives():
+    for m in ("gc", "ssgc"):
+        assert method_info(contrast_desc(m)) is not None
+    assert contrast_desc("gc") == "trgc" and contrast_desc("ssgc") == "ssgctr"
+    assert method_info("gctr") is None
+
+
+def test_contrast_info_does_not_repeat_a_citation():
+    base = MethodInfo(name="x", backend="y", directed=True, citations=("Haufe_2013", "Other"))
+    assert contrast_info(base, "xtr").citations == ("Haufe_2013", "Other", "Winkler_2016")

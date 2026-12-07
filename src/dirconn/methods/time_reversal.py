@@ -72,7 +72,8 @@ def contrast_desc(method: str) -> str:
     """Return the name of the time-reversed contrast of ``method``: ``"trgc"`` for gc.
 
     The name is the contrast's ``provenance.method`` and its ``desc`` in derivative file names;
-    for any other method it is ``f"{method}tr"``.
+    for any other method it is ``f"{method}tr"``. :func:`~dirconn.methods.base.method_info`
+    resolves exactly these names (and not ``"gctr"``).
     """
     return "trgc" if method == "gc" else f"{method}tr"
 
@@ -87,7 +88,7 @@ def _same_axis(a: np.ndarray, b: np.ndarray) -> bool:
 
 
 def time_reversed_contrast(
-    forward: Connectivity, reversed: Connectivity, *, name: str | None = None
+    forward: Connectivity, backward: Connectivity, *, name: str | None = None
 ) -> Connectivity:
     """Return the time-reversed contrast of a result on the data and one on its reversal.
 
@@ -100,10 +101,11 @@ def time_reversed_contrast(
 
     Parameters
     ----------
-    forward, reversed : Connectivity
-        The two results. Both must come from the same method (``provenance.method``), whose
-        :class:`MethodInfo` has ``supports_time_reversal``, and have the same sources, targets,
-        frequencies and times.
+    forward, backward : Connectivity
+        The results on the data and on the time-reversed data. Both must come from the same
+        method (``provenance.method``), whose :class:`MethodInfo` has
+        ``supports_time_reversal``, at the same model order when both record one, and have the
+        same sources, targets, frequencies and times. Other parameters are not compared.
     name : str, optional
         The contrast's ``provenance.method``; :func:`contrast_desc` of the method by default.
 
@@ -116,13 +118,14 @@ def time_reversed_contrast(
     Raises
     ------
     ValueError
-        If the methods differ, the method does not support time reversal, or the axes differ.
+        If the methods differ, the method does not support time reversal, the model orders
+        differ, or the axes differ.
     """
     method = forward.provenance.method
-    if reversed.provenance.method != method:
+    if backward.provenance.method != method:
         raise ValueError(
             "time_reversed_contrast needs two results of the same method, got "
-            f"{method!r} and {reversed.provenance.method!r}."
+            f"{method!r} and {backward.provenance.method!r}."
         )
     info = method_info(method)
     if info is None or not info.supports_time_reversal:
@@ -130,16 +133,22 @@ def time_reversed_contrast(
             f"{method!r} does not support time reversal; methods that do declare "
             "MethodInfo.supports_time_reversal (directed, real, not antisymmetric)."
         )
+    f_order, b_order = forward.provenance.model_order, backward.provenance.model_order
+    if f_order is not None and b_order is not None and f_order != b_order:
+        raise ValueError(
+            f"The two results were fitted at different model orders: forward order {f_order}, "
+            f"backward order {b_order}; fit the reversed data at the forward order."
+        )
     if forward.source != forward.target:
         raise ValueError(
             "time_reversed_contrast needs the same nodes as sources and targets, in the same order."
         )
     for axis in ("source", "target", "freqs", "times"):
-        a, b = getattr(forward, axis), getattr(reversed, axis)
+        a, b = getattr(forward, axis), getattr(backward, axis)
         same = a == b if axis in ("source", "target") else _same_axis(a, b)
         if not same:
             raise ValueError(f"The two results have different {axis}: {a} and {b}.")
-    values = _net(forward.values) - _net(reversed.values)
+    values = _net(forward.values) - _net(backward.values)
     provenance = dataclasses.replace(
         forward.provenance, method=name or contrast_desc(info.name)
     ).with_step({"step": "time_reversed_contrast", "of": info.name})
