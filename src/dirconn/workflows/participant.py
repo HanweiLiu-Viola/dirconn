@@ -335,9 +335,13 @@ def _write(
     tests: Sequence[Any],
     statistics_note: str | None = None,
 ) -> ResultFiles:
-    """Write one result; node kinds and sampling rate come from the prepared series ``ts``."""
-    kinds = {ch.name: ch.node_kind for ch in ts.channels}
-    node_kinds = [kinds[name] for name in conn.source] if set(conn.source) <= set(kinds) else None
+    """Write one result; node metadata and sampling rate come from the prepared series ``ts``.
+
+    The node kinds, regions and hemispheres are looked up by name in the order of
+    ``conn.source``; they are omitted when a node is not a channel of ``ts``.
+    """
+    by_name = {ch.name: ch for ch in ts.channels}
+    nodes = [by_name[name] for name in conn.source] if set(conn.source) <= set(by_name) else None
     return write_result(
         root,
         unit.entities(),
@@ -350,9 +354,11 @@ def _write(
         bids_dir=Path(bids_dir),
         task_key=task.key,
         long_table=cfg.output.long_table,
-        node_kinds=node_kinds,
+        node_kinds=None if nodes is None else [ch.node_kind for ch in nodes],
         sfreq=ts.sfreq,
         statistics_note=statistics_note,
+        node_regions=None if nodes is None else [ch.region for ch in nodes],
+        node_hemispheres=None if nodes is None else [ch.hemisphere for ch in nodes],
     )
 
 

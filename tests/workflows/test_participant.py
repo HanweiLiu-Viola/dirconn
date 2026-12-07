@@ -8,12 +8,14 @@ import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 import dirconn
 from dirconn.io.derivatives import TIME_EDGE_COLUMNS, read_edges, result_task_key, unit_dir
+from dirconn.io.readers import read_unit
 from dirconn.workflows import participant
 from dirconn.workflows.config import PipelineConfig, analysis_hash, config_hash, load_config
 from dirconn.workflows.executor import task_key
@@ -399,6 +401,37 @@ def test_pipeline_sidecars_record_node_kinds_and_sampling_rate(first_run: Run) -
             assert meta["NodeKinds"] == [kinds[name] for name in meta["NodeLabels"]], path
             assert meta["SamplingFrequency"] == ts.sfreq, path
         assert "direct" in kinds.values()
+
+
+def test_sidecars_carry_node_regions(pipeline_run: Any) -> None:
+    cfg = pipeline_run.cfg
+    checked = 0
+    for unit in pipeline_run.units:
+        raw = read_unit(
+            unit.root,
+            subject=unit.subject,
+            session=unit.session,
+            task=unit.task,
+            run=unit.run,
+            acquisition=unit.acquisition,
+            datatype=unit.datatype,
+            level=unit.level,
+            description=cfg.input.description,
+            node_kinds=cfg.input.node_kinds,
+        )
+        regions = {ch.name: ch.region for ch in raw.channels}
+        hemispheres = {ch.name: ch.hemisphere for ch in raw.channels}
+        assert any(r is not None for r in regions.values()), unit.label()
+        directory = unit_dir(pipeline_run.root, unit.entities(), unit.datatype)
+        paths = sorted(directory.glob(f"{unit.label()}_desc-*_conn.json"))
+        assert paths, unit.label()
+        for path in paths:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            assert meta["NodeRegions"] == [regions[n] for n in meta["NodeLabels"]], path
+            assert meta["NodeHemispheres"] == [hemispheres[n] for n in meta["NodeLabels"]], path
+            assert "Design" not in meta, path
+            checked += 1
+    assert checked >= len(pipeline_run.units)
 
 
 def _run_units(bids: Path, out: Path, cfg: PipelineConfig, units: list[InputUnit]) -> Run:
