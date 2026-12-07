@@ -281,7 +281,7 @@ print(progress[["label", "status", "seconds"]].to_string(index=False))
 #   unconnected superiorfrontal. With observation noise the best VAR of coupled signals has small
 #   real terms where the network has none, and 60 s are enough to find them (tutorial 16). imcoh
 #   gives both directions of a pair the same magnitude, so its "significant" says coupled, not
-#   which way; it also marked superiorfrontal and STN (|imcoh| 0.03, just under the threshold).
+#   which way; it also marked superiorfrontal and STN (magnitude 0.03, just under the threshold).
 # * The surrogate test here shuffles 5 s blocks of a 60 s record (12 blocks); with 30 s (the quick
 #   version) only 6 blocks are left to shuffle, which limits how small a p-value can get.
 # * All of these are predictive, not interventional, measures. Each result lists the
