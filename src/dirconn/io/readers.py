@@ -6,13 +6,15 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 from dirconn.data.timeseries import TimeSeries
+from dirconn.io.annotations import AnnotationSelection
 from dirconn.io.bids import read_bids
 
 Reader = Callable[..., TimeSeries]
 """``reader(root, *, subject, session, task, run, acquisition, datatype, description, node_kinds,
-bad_annotations)``."""
+annotations)``."""
 
 _DATATYPES = ("eeg", "meg", "ieeg")
+_MASK_BAD = AnnotationSelection()
 
 
 def _roi_reader(
@@ -26,9 +28,9 @@ def _roi_reader(
     datatype: str,
     description: str | None,
     node_kinds: Collection[str],
-    bad_annotations: str = "mask",
+    annotations: AnnotationSelection | None = _MASK_BAD,
 ) -> TimeSeries:
-    # bad_annotations only applies to sensor recordings: NaN in an ROI file is always masked.
+    # NaN in an ROI file is always masked; annotations stored in the file select samples too.
     series = read_bids(
         root,
         subject=subject,
@@ -40,6 +42,7 @@ def _roi_reader(
         level="roi",
         description=description,
         nan="mask",
+        annotations=annotations,
     )
     keep = [ch.name for ch in series.channels if ch.node_kind in node_kinds]
     if len(keep) < 2:
@@ -62,7 +65,7 @@ def _sensor_reader(
     datatype: str,
     description: str | None = None,
     node_kinds: Collection[str] = (),
-    bad_annotations: str = "mask",
+    annotations: AnnotationSelection | None = _MASK_BAD,
 ) -> TimeSeries:
     # description and node_kinds only apply to ROI derivatives.
     return read_bids(
@@ -75,7 +78,7 @@ def _sensor_reader(
         datatype=datatype,
         level="sensor",
         nan="mask",
-        bad_annotations=bad_annotations,
+        annotations=annotations,
     )
 
 
@@ -96,7 +99,7 @@ def read_unit(
     level: str,
     description: str | None,
     node_kinds: Collection[str],
-    bad_annotations: str = "mask",
+    annotations: AnnotationSelection | None = _MASK_BAD,
     acquisition: str | None = None,
 ) -> TimeSeries:
     """Read one analysis unit with the reader registered for ``(datatype, level)``.
@@ -113,9 +116,10 @@ def read_unit(
         ``desc`` entity of the ROI file (ROI level only).
     node_kinds : collection of str
         Node kinds to keep (ROI level only).
-    bad_annotations : {"mask", "ignore"}
-        Sensor level: ``"mask"`` marks ``BAD_`` annotated samples invalid, ``"ignore"`` keeps
-        them as recorded. NaN samples are masked in both modes and at both levels.
+    annotations : AnnotationSelection or None
+        Both levels: the annotation prefixes that select the valid samples
+        (:mod:`dirconn.io.annotations`); the default masks ``BAD`` annotations, ``None`` keeps
+        every sample as recorded. NaN samples are masked either way.
     acquisition : str or None
         The ``acq`` entity of the unit.
     """
@@ -134,5 +138,5 @@ def read_unit(
         datatype=datatype,
         description=description,
         node_kinds=node_kinds,
-        bad_annotations=bad_annotations,
+        annotations=annotations,
     )

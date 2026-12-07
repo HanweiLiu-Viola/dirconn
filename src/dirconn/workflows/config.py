@@ -187,6 +187,25 @@ class PrepareConfig(_Section):
         Mask annotated bad segments out of the estimate, or ignore the annotations.
     pad_bad_seconds : float
         Extra seconds masked on both sides of each bad segment.
+    keep_annotations : tuple of str
+        Description prefixes of the annotations whose samples are kept (for example
+        ``("rest",)``); empty keeps every sample. Case-sensitive.
+    bad_annotations : tuple of str
+        Description prefixes of the annotations whose samples are masked; case-sensitive.
+        An annotation covers the samples from ``floor(onset * sfreq)`` to
+        ``ceil((onset + duration) * sfreq)``, onsets counted from the first sample.
+    reject_robust_z : float or None
+        Spike rejection: a sample where any channel lies more than this many robust standard
+        deviations (``1.4826 * MAD``) from its median over the valid samples is masked; ``None``
+        turns it off.
+    reject_pad_seconds : float
+        Seconds masked on both sides of every rejected sample (``int(seconds * sfreq)``
+        samples).
+    min_valid_run_seconds : float
+        Valid runs shorter than this are masked; 0 keeps every run.
+    zscore_scope : {"recording"}
+        The z-score uses the mean and standard deviation over all valid samples of the
+        recording; invalid samples are set to 0.
     lock : LockConfig
         Event-locked epoching.
     """
@@ -195,9 +214,45 @@ class PrepareConfig(_Section):
     zscore: bool = True
     bad_segments: Literal["mask", "ignore"] = "mask"
     pad_bad_seconds: float = Field(default=0.0, ge=0)
+    keep_annotations: tuple[str, ...] = ()
+    bad_annotations: tuple[str, ...] = ("BAD",)
+    reject_robust_z: float | None = Field(default=None, gt=0)
+    reject_pad_seconds: float = Field(default=0.0, ge=0)
+    min_valid_run_seconds: float = Field(default=0.0, ge=0)
+    zscore_scope: Literal["recording"] = "recording"
     lock: LockConfig = LockConfig()
 
     _resample_null = field_validator("resample_hz", mode="before")(_null_sentinel)
+    _reject_null = field_validator("reject_robust_z", mode="before")(_null_sentinel)
+
+    @property
+    def cleans(self) -> bool:
+        """Whether the cleaning steps run (annotation selection, spike and short-run removal, crop).
+
+        True when ``keep_annotations`` is set, ``reject_robust_z`` is not ``None`` or
+        ``min_valid_run_seconds`` is positive.
+        """
+        return (
+            bool(self.keep_annotations)
+            or self.reject_robust_z is not None
+            or self.min_valid_run_seconds > 0
+        )
+
+    @model_validator(mode="after")
+    def _cleaning_needs_the_mask(self) -> PrepareConfig:
+        if self.cleans and self.bad_segments == "ignore":
+            raise ValueError(
+                "keep_annotations, reject_robust_z and min_valid_run_seconds select valid samples "
+                'and need bad_segments = "mask"; "ignore" drops the mask.'
+            )
+        return self
+
+    @field_validator("keep_annotations", "bad_annotations")
+    @classmethod
+    def _prefixes_not_empty(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not p for p in value):
+            raise ValueError("an annotation prefix must not be empty (it would match everything).")
+        return value
 
 
 def _default_bands() -> dict[str, tuple[float, float]]:

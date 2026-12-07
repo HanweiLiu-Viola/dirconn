@@ -25,6 +25,7 @@ from typing import Any
 
 from dirconn.data.result import Connectivity
 from dirconn.data.timeseries import TimeSeries
+from dirconn.io.annotations import AnnotationSelection
 from dirconn.io.derivatives import (
     ResultFiles,
     derivative_root,
@@ -302,7 +303,13 @@ def _prepared(unit: InputUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSerie
         level=unit.level,
         description=cfg.input.description,
         node_kinds=cfg.input.node_kinds,
-        bad_annotations="ignore" if cfg.prepare.bad_segments == "ignore" else "mask",
+        annotations=(
+            None
+            if cfg.prepare.bad_segments == "ignore"
+            else AnnotationSelection(
+                keep=cfg.prepare.keep_annotations, bad=cfg.prepare.bad_annotations
+            )
+        ),
     )
     ts = prepare(raw, cfg.prepare, events_tsv=events_tsv_for(unit))
     work_dir.mkdir(parents=True, exist_ok=True)

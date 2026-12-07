@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from dirconn.io.annotations import AnnotationSelection, selection_mask
 from dirconn.io.readers import READERS, read_unit
 
 ROI = "derivatives/dirconn-roi"
@@ -78,10 +79,33 @@ def test_sensor_reader_in_ignore_mode_keeps_the_bad_segment_samples(bids_tiny):
         level="sensor",
         description=None,
         node_kinds=(),
-        bad_annotations="ignore",
+        annotations=None,
     )
     assert not ts.has_mask
     start, stop = int(5.0 * ts.sfreq), int(5.8 * ts.sfreq)
     segment = ts.data[0, :, start:stop]
     assert np.all(np.isfinite(segment))
     assert np.count_nonzero(segment) > 0.9 * segment.size
+
+
+def test_sensor_reader_masks_the_annotation_selection(bids_tiny):
+    from mne_bids import BIDSPath, read_raw_bids
+
+    ts = read_unit(
+        bids_tiny,
+        subject="01",
+        session=None,
+        task="rest",
+        run=None,
+        datatype="eeg",
+        level="sensor",
+        description=None,
+        node_kinds=(),
+        annotations=AnnotationSelection(),
+    )
+    path = BIDSPath(subject="01", task="rest", root=bids_tiny, datatype="eeg", suffix="eeg")
+    raw = read_raw_bids(path, verbose="error")
+    expected = selection_mask(raw, AnnotationSelection())
+    np.testing.assert_array_equal(ts.valid[0], expected)
+    # two BAD_segment annotations of 0.8 s and 0.7 s at 500 Hz
+    assert int((~ts.valid).sum()) == 750

@@ -22,6 +22,12 @@ resample_hz = 250.0                    # target sampling rate; every band edge m
 zscore = true                          # standardise each channel
 bad_segments = "mask"                  # "mask" bad annotations out of the estimate, or "ignore"
 pad_bad_seconds = 0.0                  # extra seconds masked around each bad segment
+keep_annotations = []                  # keep only samples under these annotation prefixes
+bad_annotations = ["BAD"]              # mask samples under these prefixes (case-sensitive)
+reject_robust_z = "null"               # mask samples beyond this robust z in any channel
+reject_pad_seconds = 0.0               # seconds masked around each rejected sample
+min_valid_run_seconds = 0.0            # mask valid runs shorter than this
+zscore_scope = "recording"             # z-score over all valid samples of the recording
 
 [prepare.lock]
 events = []                            # event names to lock to; empty = continuous data
