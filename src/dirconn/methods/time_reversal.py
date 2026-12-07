@@ -8,10 +8,16 @@ time. Two tools use this, named apart:
   Winkler et al. (2016): the net Granger flow of the data minus that of its time reversal.
 - :func:`time_reversal_asymmetry`, the heuristic of the old package: any estimator on the data
   and on its reversal, compared cell by cell. It is a diagnostic, not an estimator or a test.
+
+:func:`time_reversed_contrast` is the second layer of :class:`TRGC` on its own: given a result on
+the data and one on its reversal, from any method whose :class:`MethodInfo` has
+``supports_time_reversal``, it forms the same difference of net flows. For GC it equals
+:class:`TRGC` bit for bit.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -21,7 +27,7 @@ import numpy as np
 from dirconn.data.provenance import STANDARD_ASSUMPTIONS
 from dirconn.data.result import Connectivity
 from dirconn.data.timeseries import TimeSeries
-from dirconn.methods.base import Estimator, MethodInfo, check_switches
+from dirconn.methods.base import Estimator, MethodInfo, check_switches, method_info
 from dirconn.methods.granger import GC
 from dirconn.methods.mvar import check_order_spec
 
@@ -52,9 +58,99 @@ def _as_list(matrix: np.ndarray) -> list[list[float | None]]:
 
 
 def _net(values: np.ndarray) -> np.ndarray:
-    net = values - values.T
-    np.fill_diagonal(net, np.nan)
+    """Return ``values[i, j] - values[j, i]`` with a NaN diagonal at every frequency and time.
+
+    ``values`` has the node axes first, ``(n, n)`` or ``(n, n, n_freq, n_time)``.
+    """
+    net = values - np.swapaxes(values, 0, 1)
+    nodes = np.arange(net.shape[0])
+    net[nodes, nodes] = np.nan
     return net
+
+
+def contrast_desc(method: str) -> str:
+    """Return the name of the time-reversed contrast of ``method``: ``"trgc"`` for gc.
+
+    The name is the contrast's ``provenance.method`` and its ``desc`` in derivative file names;
+    for any other method it is ``f"{method}tr"``.
+    """
+    return "trgc" if method == "gc" else f"{method}tr"
+
+
+def reversed_desc(method: str) -> str:
+    """Return the ``desc`` of ``method`` estimated on time-reversed data: ``f"{method}rev"``."""
+    return f"{method}rev"
+
+
+def _same_axis(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and bool(np.array_equal(a, b, equal_nan=True))
+
+
+def time_reversed_contrast(
+    forward: Connectivity, reversed: Connectivity, *, name: str | None = None
+) -> Connectivity:
+    """Return the time-reversed contrast of a result on the data and one on its reversal.
+
+    ``values[i, j] = (F_ij - F_ji) - (R_ij - R_ji)`` at every frequency and time, with ``F``
+    the result on the data and ``R`` the result of the same method, with the same parameters, on
+    the data reversed in time (:func:`reverse_time`). A lagged influence ``i -> j`` adds up in
+    both brackets while an instantaneous mixture cancels (see :class:`TRGC`). The result is
+    antisymmetric with an undefined (NaN) diagonal; for :class:`GC` it is bit for bit the value
+    of :class:`TRGC` with the same parameters.
+
+    Parameters
+    ----------
+    forward, reversed : Connectivity
+        The two results. Both must come from the same method (``provenance.method``), whose
+        :class:`MethodInfo` has ``supports_time_reversal``, and have the same sources, targets,
+        frequencies and times.
+    name : str, optional
+        The contrast's ``provenance.method``; :func:`contrast_desc` of the method by default.
+
+    Returns
+    -------
+    Connectivity
+        The contrast. Its provenance is that of ``forward`` with ``method`` replaced by the
+        contrast's name and a history step ``{"step": "time_reversed_contrast", "of": method}``.
+
+    Raises
+    ------
+    ValueError
+        If the methods differ, the method does not support time reversal, or the axes differ.
+    """
+    method = forward.provenance.method
+    if reversed.provenance.method != method:
+        raise ValueError(
+            "time_reversed_contrast needs two results of the same method, got "
+            f"{method!r} and {reversed.provenance.method!r}."
+        )
+    info = method_info(method)
+    if info is None or not info.supports_time_reversal:
+        raise ValueError(
+            f"{method!r} does not support time reversal; methods that do declare "
+            "MethodInfo.supports_time_reversal (directed, real, not antisymmetric)."
+        )
+    if forward.source != forward.target:
+        raise ValueError(
+            "time_reversed_contrast needs the same nodes as sources and targets, in the same order."
+        )
+    for axis in ("source", "target", "freqs", "times"):
+        a, b = getattr(forward, axis), getattr(reversed, axis)
+        same = a == b if axis in ("source", "target") else _same_axis(a, b)
+        if not same:
+            raise ValueError(f"The two results have different {axis}: {a} and {b}.")
+    values = _net(forward.values) - _net(reversed.values)
+    provenance = dataclasses.replace(
+        forward.provenance, method=name or contrast_desc(info.name)
+    ).with_step({"step": "time_reversed_contrast", "of": info.name})
+    return Connectivity(
+        values=values,
+        source=forward.source,
+        target=forward.target,
+        freqs=forward.freqs,
+        times=forward.times,
+        provenance=provenance,
+    )
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,6 @@
 """Tests of time-reversed Granger causality and the asymmetry diagnostic."""
 
+import dataclasses
 import warnings
 from dataclasses import dataclass
 
@@ -7,13 +8,15 @@ import numpy as np
 import pytest
 from scipy.signal import lfilter
 
-from dirconn import GC, Connectivity, DirconnWarning, TimeSeries
-from dirconn.methods.base import Estimator, MethodInfo
+from dirconn import DTF, GC, SSGC, Connectivity, DirconnWarning, TimeSeries
+from dirconn.methods.base import Estimator, MethodInfo, method_info
+from dirconn.methods.registry import REGISTRY
 from dirconn.methods.time_reversal import (
     TRGC,
     TimeReversalAsymmetry,
     reverse_time,
     time_reversal_asymmetry,
+    time_reversed_contrast,
     trgc,
 )
 
@@ -266,3 +269,124 @@ def test_trgc_fits_masked_data_and_records_the_masks():
     plain = _fit(TRGC(order=2), data)
     again = _fit(TRGC(order=2), TimeSeries.from_array(data.data[0], SFREQ))
     np.testing.assert_array_equal(plain.values, again.values)
+
+
+# --- two-layer time reversal: estimate on reversed data, then a pure contrast ----------------
+
+TR_SFREQ = 256.0
+TR_N = 120 * 256
+TR_FREQS = np.arange(1.0, 60.5, 0.5)
+TR_BAND = (TR_FREQS >= 13) & (TR_FREQS <= 30)
+
+
+def _ssgc_forward_reversed(x):
+    """SSGC on ``x`` and on its time reversal, as in the R16 measurement."""
+    ts = TimeSeries.from_array(x, TR_SFREQ)
+    est = SSGC(order=3, freqs=TR_FREQS, check_order_stability=False, check_whiteness=False)
+    return _fit(est, ts), _fit(est, reverse_time(ts))
+
+
+def _coupled_ar(rng):
+    """x0 is AR(2) (0.5, -0.3); x1 = 0.4 x1[t-1] + 0.4 x0[t-1] + 0.3 x0[t-2] + e1."""
+    e = rng.standard_normal((2, TR_N))
+    x = np.zeros((2, TR_N))
+    for t in range(2, TR_N):
+        x[0, t] = 0.5 * x[0, t - 1] - 0.3 * x[0, t - 2] + e[0, t]
+        x[1, t] = 0.4 * x[1, t - 1] + 0.4 * x[0, t - 1] + 0.3 * x[0, t - 2] + e[1, t]
+    return x
+
+
+def _zero_lag_mixture(rng):
+    """Two independent AR(1) sources (0.6 and -0.4) mixed by [[1.0, 0.6], [0.5, 1.0]]."""
+    s = np.zeros((2, TR_N))
+    u = rng.standard_normal((2, TR_N))
+    for t in range(1, TR_N):
+        s[:, t] = np.array([0.6, -0.4]) * s[:, t - 1] + u[:, t]
+    return np.array([[1.0, 0.6], [0.5, 1.0]]) @ s
+
+
+def test_only_gc_and_ssgc_support_time_reversal():
+    supported = {name for name, cls in REGISTRY.items() if cls.info.supports_time_reversal}
+    assert supported == {"gc", "ssgc"}
+
+
+def test_supports_time_reversal_needs_a_directed_real_non_antisymmetric_method():
+    for bad in ({"directed": False}, {"antisymmetric": True}, {"complex_valued": True}):
+        kwargs = {"name": "x", "backend": "y", "directed": True, **bad}
+        with pytest.raises(ValueError, match="supports_time_reversal"):
+            MethodInfo(**kwargs, supports_time_reversal=True)
+
+
+def test_gc_contrast_equals_trgc_bitwise():
+    noise = np.random.default_rng(1).standard_normal((1, 3000))
+    ts = TimeSeries.from_array(np.vstack([_lagged_var(1, n_times=3000)[0], noise]), SFREQ)
+    forward = _fit(GC(order=3), ts)
+    backward = _fit(GC(order=3), reverse_time(ts))
+    contrast = time_reversed_contrast(forward, backward, name="trgc")
+    expected = _fit(TRGC(order=3), ts)
+    assert np.array_equal(contrast.values, expected.values, equal_nan=True)
+    assert contrast.provenance.method == "trgc"
+
+
+def test_known_coupling_gives_a_positive_ssgc_contrast():
+    rng = np.random.default_rng(0)
+    forward, backward = _ssgc_forward_reversed(_coupled_ar(rng))
+    tr = time_reversed_contrast(forward, backward)
+    f = forward.values[:, :, :, 0]
+    assert f[0, 1, TR_BAND].mean() > 100 * f[1, 0, TR_BAND].mean()
+    assert (tr.values[0, 1, :, 0] > 0).all()
+    assert np.array_equal(tr.values[1, 0], -tr.values[0, 1])
+    assert np.isnan(tr.values[[0, 1], [0, 1]]).all()
+    assert tr.provenance.method == "ssgctr"
+
+
+def test_zero_lag_mixture_gives_a_near_zero_contrast():
+    rng = np.random.default_rng(0)
+    forward, backward = _ssgc_forward_reversed(_zero_lag_mixture(rng))
+    tr = time_reversed_contrast(forward, backward).values[:, :, :, 0]
+    f = forward.values[:, :, :, 0]
+    assert abs(tr[0, 1, TR_BAND].mean()) < 0.1 * f[0, 1, TR_BAND].mean()
+    assert np.nanmax(np.abs(tr[0, 1])) < 0.2 * np.nanmax(f[0, 1])
+
+
+def test_reverse_time_moves_data_and_every_mask_together():
+    rng = np.random.default_rng(0)
+    part60 = TimeSeries.from_array(rng.standard_normal((2, 60)), SFREQ)
+    part40 = TimeSeries.from_array(rng.standard_normal((2, 40)), SFREQ)
+    c = TimeSeries.concatenate([part60, part40])
+    valid = np.ones((1, 100), dtype=bool)
+    valid[0, 5:8] = False
+    c = c.with_valid(valid)
+    predict = np.ones((1, 100), dtype=bool)
+    predict[0, 20:30] = False
+    predict[0, 70] = False
+    c = dataclasses.replace(c, predict=predict)
+    back = reverse_time(c)
+    for name in ("data", "valid", "predict", "segments"):
+        original = np.asarray(getattr(c, name))
+        np.testing.assert_array_equal(np.asarray(getattr(back, name)), original[..., ::-1])
+        np.testing.assert_array_equal(np.asarray(getattr(reverse_time(back), name)), original)
+
+
+def test_contrast_refuses_unsupported_or_mismatched_results():
+    rng = np.random.default_rng(0)
+    ts = TimeSeries.from_array(rng.standard_normal((2, 2000)), SFREQ)
+    back = reverse_time(ts)
+    dtf = DTF(order=2, check_order_stability=False, check_whiteness=False)
+    with pytest.raises(ValueError, match="time reversal"):
+        time_reversed_contrast(_fit(dtf, ts), _fit(dtf, back))
+    ssgc = SSGC(order=2, freqs=[5.0, 10.0], check_order_stability=False, check_whiteness=False)
+    other = SSGC(order=2, freqs=[5.0, 20.0], check_order_stability=False, check_whiteness=False)
+    with pytest.raises(ValueError):
+        time_reversed_contrast(_fit(ssgc, ts), _fit(other, back))
+    gc = GC(order=2, check_order_stability=False, check_whiteness=False)
+    with pytest.raises(ValueError):
+        time_reversed_contrast(_fit(gc, ts), _fit(ssgc, back))
+
+
+def test_method_info_resolves_contrast_names():
+    info = method_info("ssgctr")
+    assert info is not None
+    assert info.directed and info.antisymmetric and info.signed
+    assert method_info("dtftr") is None
+    assert method_info("trgc") is TRGC.info

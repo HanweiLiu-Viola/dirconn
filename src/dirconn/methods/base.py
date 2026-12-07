@@ -370,6 +370,11 @@ class MethodInfo:
         ``"control"`` (a control measure that is not a connectivity estimate in itself).
     citations : tuple of str
         Bibliography keys of the references for the method.
+    supports_time_reversal : bool
+        Whether a result of the method on the data and one on the time-reversed data can be
+        combined by :func:`dirconn.methods.time_reversal.time_reversed_contrast`. Only a directed,
+        real measure that is not antisymmetric qualifies; any other combination raises
+        ``ValueError``.
     """
 
     name: str
@@ -388,6 +393,7 @@ class MethodInfo:
     supports_mask: bool = False
     report_kind: str = "matrix"
     citations: tuple[str, ...] = ()
+    supports_time_reversal: bool = False
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""
@@ -422,6 +428,14 @@ class MethodInfo:
         if self.report_kind not in REPORT_KINDS:
             raise ValueError(f"report_kind must be among {REPORT_KINDS}, got {self.report_kind!r}.")
         object.__setattr__(self, "citations", tuple(self.citations))
+        if self.supports_time_reversal and (
+            not self.directed or self.antisymmetric or self.complex_valued
+        ):
+            raise ValueError(
+                "supports_time_reversal needs a directed, real method that is not antisymmetric; "
+                f"{self.name} has directed={self.directed}, antisymmetric={self.antisymmetric}, "
+                f"complex_valued={self.complex_valued}."
+            )
 
 
 class Estimator(ABC):
@@ -632,12 +646,45 @@ def input_hash(data: TimeSeries) -> str:
     return array_hash(np.frombuffer("".join(parts).encode(), dtype=np.uint8))
 
 
+def contrast_info(info: MethodInfo, name: str) -> MethodInfo:
+    """Return the description of the time-reversed contrast of the method ``info`` describes.
+
+    The contrast ``(F - F^T) - (R - R^T)`` of a result ``F`` on the data and ``R`` on the
+    time-reversed data (:func:`dirconn.methods.time_reversal.time_reversed_contrast`) is directed,
+    antisymmetric and signed, unbounded, and a control measure; the other fields are those of
+    ``info``.
+
+    Parameters
+    ----------
+    info : MethodInfo
+        Description of the method the contrast is built from.
+    name : str
+        Name of the contrast, as recorded in its ``provenance.method``.
+
+    Returns
+    -------
+    MethodInfo
+    """
+    return dataclasses.replace(
+        info,
+        name=name,
+        antisymmetric=True,
+        signed=True,
+        supports_time_reversal=False,
+        report_kind="control",
+        value_range=(-math.inf, math.inf),
+        backend=f"time-reversed contrast of {info.name}",
+    )
+
+
 def method_info(name: str) -> MethodInfo | None:
     """Return the :class:`MethodInfo` of the estimator class whose ``info.name`` is ``name``.
 
     A result records only its method name (``provenance.method``); this finds the description
     of that method among the estimator classes that are loaded, for code that reads results,
-    such as the plots. Returns ``None`` for a name that no loaded estimator has.
+    such as the plots. A name that no class has but that is ``<m>tr`` for a method ``m`` that
+    supports time reversal resolves to :func:`contrast_info` of ``m``. Returns ``None`` for any
+    other name.
     """
     stack: list[type] = list(Estimator.__subclasses__())
     while stack:
@@ -646,4 +693,8 @@ def method_info(name: str) -> MethodInfo | None:
         info = cls.__dict__.get("info")
         if isinstance(info, MethodInfo) and info.name == name:
             return info
+    if name.endswith("tr") and len(name) > 2:
+        base = method_info(name[:-2])
+        if base is not None and base.supports_time_reversal:
+            return contrast_info(base, name)
     return None

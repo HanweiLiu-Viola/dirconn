@@ -126,6 +126,7 @@ class GC(Estimator):
         scale_dependent=False,
         assumptions=STANDARD_ASSUMPTIONS,
         supports_mask=True,
+        supports_time_reversal=True,
     )
 
     order: int | str = "bic"
