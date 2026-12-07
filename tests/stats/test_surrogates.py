@@ -545,3 +545,17 @@ class TestBlockShuffleSegments:
         np.testing.assert_array_equal(out.data[0], ts.data[0][:, 0:100])
         np.testing.assert_array_equal(out.data[1], ts.data[0][:, 130:230])
         assert out.history[-1]["n_segments"] == 2
+
+
+def test_trial_shuffle_refuses_segmented_trials():
+    seg = np.repeat(np.arange(3)[:, None], 20, axis=1)
+    seg[0, 10:] = 3
+    data = TimeSeries(
+        rng().standard_normal((3, 2, 20)),
+        100.0,
+        TimeSeries.from_array(np.zeros((2, 20)), 100.0).channels,
+        "epoched",
+        segments=seg,
+    )
+    with pytest.raises(ValueError, match="does not carry TimeSeries.segments"):
+        TrialShuffle().generate_one(data, rng())

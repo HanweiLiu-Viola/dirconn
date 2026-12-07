@@ -40,6 +40,9 @@ All notable changes to dirconn are listed here. The format follows
   lowercase `bad...` annotations are no longer matched by default: set
   `bad_annotations = ["BAD", "bad"]` to keep them. `TimeSeries.from_mne(..., bad_annotations=...)` and
   `read_bids(..., bad_annotations=...)` keep the MNE behaviour.
+- Region-level files are now read with their annotations too: `dirconn-bids` masks the samples under
+  `BAD` annotations stored in a region-level FIF file (0.2.0 ignored them; files written by
+  `write_roi_bids` before this release carry none). Set `bad_annotations = []` to keep them.
 - The z-score of `prepare` sets invalid samples to 0 (they were rescaled with the valid ones), and a
   single-trial record uses the mean and standard deviation of all its valid samples per channel in
   the form `x[:, valid].mean(axis=1)`; the history entry says `"scope": "recording"`. Estimates do not

@@ -308,6 +308,11 @@ class TrialShuffle(SurrogateGenerator):
             )
         if not data.has_mask:
             return _with_data(data, _shuffle_units(data.data, rng))
+        if data.segments is not None:
+            raise ValueError(
+                "TrialShuffle combines channels of different trials and does not carry "
+                "TimeSeries.segments; pass trials without segments."
+            )
         values = np.empty_like(data.data)
         valid = np.ones((data.n_trials, data.n_times), dtype=bool)
         predict = np.ones((data.n_trials, data.n_times), dtype=bool)

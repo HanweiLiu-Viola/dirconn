@@ -62,7 +62,7 @@ def annotation_intervals(raw: Any, prefixes: Sequence[str]) -> np.ndarray:
             continue
         start = int(np.floor((onset - raw.first_time) * sf))
         stop = int(np.ceil((onset - raw.first_time + duration) * sf))
-        mask[max(start, 0) : min(stop, n)] = True
+        mask[max(start, 0) : max(min(stop, n), 0)] = True
     return mask
 
 

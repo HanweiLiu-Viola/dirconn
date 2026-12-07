@@ -299,3 +299,25 @@ def test_the_power_check_of_an_antisymmetric_method_counts_each_pair_once():
     assert result.antisymmetric
     # 3 pairs at alpha = 0.05 need 3 / 0.05 - 1 = 59 permutations, not 6 / 0.05 - 1 = 119
     assert result.checks.get("permutation_power").value == 59
+
+
+@dataclass(frozen=True)
+class _MaskedMean(Estimator):
+    """Accepts masks; ``values[i, j] = mean(ch_i) - mean(ch_j)``."""
+
+    info = MethodInfo(name="maskedmean", backend="test stub", directed=True, supports_mask=True)
+
+    def _fit(self, data: TimeSeries) -> Connectivity:
+        means = data.data.mean(axis=(0, 2))
+        values = means[:, None] - means[None, :]
+        np.fill_diagonal(values, np.nan)
+        return Connectivity.from_array(values, source=data.names, provenance=self._provenance(data))
+
+
+def test_contrast_refuses_segmented_trials():
+    plain = epochs(n_trials=4, n_times=20)
+    seg = np.repeat(np.arange(4)[:, None], 20, axis=1)
+    seg[0, 10:] = 4  # two segments in trial 0
+    data = TimeSeries(plain.data, plain.sfreq, plain.channels, "epoched", segments=seg)
+    with pytest.raises(ValueError, match="does not carry TimeSeries.segments"):
+        contrast_test(_MaskedMean(), data, plain, n_permutations=5, seed=0)

@@ -100,3 +100,8 @@ def test_annotations_need_nan_mask_and_exclude_bad_annotations(tmp_path):
             bad_annotations="mask",
             annotations=AnnotationSelection(),
         )
+
+
+def test_an_annotation_wholly_outside_the_record_marks_nothing():
+    raw = _fake_raw([(-5.0, 1.0, "BAD"), (12.0, 1.0, "BAD")])
+    assert not annotation_intervals(raw, ["BAD"]).any()
