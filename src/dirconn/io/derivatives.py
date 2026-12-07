@@ -194,7 +194,8 @@ def _value_flags(conn: Connectivity) -> tuple[bool, bool]:
 
     Complex values are written as magnitudes, so both are false. A registered method answers from
     its :class:`~dirconn.methods.base.MethodInfo` (an antisymmetric measure is signed); for any
-    other method the flags are read from the finite off-diagonal values.
+    other method they are inferred from the finite off-diagonal values (any negative value counts
+    as signed).
     """
     from dirconn.methods.base import method_info
 
@@ -338,8 +339,9 @@ def write_result(
         Key of the pipeline task, read back by :func:`result_task_key` for resuming.
     long_table : bool
         Whether to write ``_edges.tsv``. Real values keep their sign; complex values are written
-        as magnitudes (``ValueIsMagnitude`` in the sidecar). The sidecar's ``Signed`` and
-        ``Antisymmetric`` say whether a value can be negative and whether
+        as magnitudes (``ValueIsMagnitude`` in the sidecar). The sidecar's ``Signed`` says whether
+        the sign carries meaning (a direction or the sign of a coupling; an unsigned measure can
+        still have small negative estimates) and ``Antisymmetric`` whether
         ``value(j, i) = -value(i, j)``. A result without bands is tabulated only when it
         has no frequency axis (otherwise the table has the header only). A time-resolved result
         gives one row per pair, band and time point, with a ``time`` column in seconds

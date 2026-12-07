@@ -124,7 +124,9 @@ Each method gives three files per recording.
       * - ``ValueIsMagnitude``
         - Present for complex-valued measures: the edge table holds magnitudes.
       * - ``Signed``
-        - Whether a value can be negative (a net flow, a phase slope or a partial correlation).
+        - Whether the sign of a value carries meaning: a direction (``trgc``, ``psi``, ``imcoh``)
+          or the sign of a coupling (``pcmci``). A measure with ``Signed`` false can still have
+          small negative estimates (the bias of ``te``), so do not read it as "never negative".
           ``false`` for complex-valued measures, whose table holds magnitudes.
       * - ``Antisymmetric``
         - Whether ``value(j, i) = -value(i, j)`` by construction (``trgc``, ``psi``,

@@ -485,7 +485,8 @@ def _net_body(
     if not svg:
         return None
     how = (
-        "value(i to j), which is already a net flow"
+        "value(i to j) itself, because the measure is antisymmetric (value(j to i) = "
+        "-value(i to j))"
         if out.antisymmetric
         else "value(i to j) minus value(j to i)"
     )

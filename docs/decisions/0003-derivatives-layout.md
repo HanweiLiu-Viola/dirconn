@@ -48,7 +48,7 @@ Names follow the BEP017 draft where it has an equivalent (`Measure`, `Directed`,
 | `Sources` | Input files relative to the BIDS root (absolute when outside it). |
 | `Statistics` | One entry per band: test, surrogate generator, number of surrogates, seed, data history of the observed estimate. Arrays are never stored here. |
 | `ValueIsMagnitude` | Present for complex-valued measures: the table holds magnitudes. |
-| `Signed`, `Antisymmetric` | Whether a table value can be negative, and whether `value(j, i) = -value(i, j)` by construction (added in 0.2.1; real values keep their sign). |
+| `Signed`, `Antisymmetric` | Whether the sign of a value carries meaning (a direction or the sign of a coupling; an unsigned measure such as `te` can still have small negative estimates), and whether `value(j, i) = -value(i, j)` by construction (added in 0.2.1; real values keep their sign). |
 | `TaskKey` | Hash of the pipeline task; lets a re-run skip finished results. The sidecar is written after the NetCDF file and the table, atomically, so its presence marks a complete result. |
 | `DirconnVersion`, `DerivativesVersion` | Writer version and layout version. |
 

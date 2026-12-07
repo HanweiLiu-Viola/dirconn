@@ -74,7 +74,7 @@ class MethodOutput:
 
     @property
     def signed(self) -> bool:
-        """Whether a table value can be negative (``Signed``; false when not recorded)."""
+        """Whether the sign of a value carries meaning (``Signed``; false when not recorded)."""
         return self.sidecar.get("Signed") is True
 
     @property

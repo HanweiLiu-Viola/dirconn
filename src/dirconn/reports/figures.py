@@ -191,7 +191,8 @@ def net_direction_svg(
     """Draw the net direction of node pairs of different kinds.
 
     The net direction is ``value(i -> j) - value(j -> i)``, or ``value(i -> j)`` itself for an
-    antisymmetric measure, whose value already is a net flow (a difference would count it twice).
+    antisymmetric measure (``value(j -> i) = -value(i -> j)``), for which the difference would count
+    the pair twice.
 
     Parameters
     ----------

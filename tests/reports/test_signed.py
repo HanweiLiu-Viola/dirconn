@@ -178,3 +178,15 @@ def test_reports_only_on_020_derivatives_still_builds(
     _matrix_body(out, edges, _band(edges), list(out.sidecar["NodeLabels"]), known=True)
     assert drawn_maps[-1] == "viridis"
     assert np.isfinite(edges["value"]).any()
+
+
+def test_net_body_of_an_antisymmetric_measure_does_not_call_it_a_net_flow(signed_run: Any) -> None:
+    # imcoh and psi are antisymmetric, but imcoh is not a flow; the caption names the property
+    unit = _unit(signed_run.root)
+    out = unit.methods["psi"]
+    edges = out.edge_table()
+    kinds = dict(zip(out.sidecar["NodeLabels"], out.sidecar["NodeKinds"], strict=True))
+    body = _net_body(out, edges, _band(edges), kinds)
+    assert body is not None
+    assert "net flow" not in body.caption
+    assert "antisymmetric" in body.caption

@@ -79,7 +79,7 @@ Connectivity
    centred at zero when the values are signed, ``Signed`` in the sidecar); and, for a directed
    method, ``<method>/net-<band>``, the net direction ``value(i to j) - value(j to i)`` of the node
    pairs of different kinds, or ``value(i to j)`` itself for an antisymmetric measure such as
-   ``psi``, whose value already is a net flow (it needs at least two kinds, for example cortical and
+   ``psi`` or ``imcoh``, which are antisymmetric (``value(j to i) = -value(i to j)``; it needs at least two kinds, for example cortical and
    deep nodes). A method whose
    ``report_kind`` is ``spectrum`` (see ``dirconn-bids list-methods``) also gets
    ``<method>/spectra`` when its full result has at least three frequencies and more frequencies
