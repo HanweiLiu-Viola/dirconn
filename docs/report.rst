@@ -75,9 +75,12 @@ Diagnostics
 
 Connectivity
    *What did each method find?* For a method with an edge table: ``<method>/matrix-<band>``, the band
-   value of every ordered pair as a matrix with significant edges marked; and, for a directed method,
-   ``<method>/net-<band>``, the net direction ``value(i to j) - value(j to i)`` of the node pairs of
-   different kinds (it needs at least two kinds, for example cortical and deep nodes). A method whose
+   value of every ordered pair as a matrix with significant edges marked (with a diverging colour map
+   centred at zero when the values are signed, ``Signed`` in the sidecar); and, for a directed
+   method, ``<method>/net-<band>``, the net direction ``value(i to j) - value(j to i)`` of the node
+   pairs of different kinds, or ``value(i to j)`` itself for an antisymmetric measure such as
+   ``psi``, whose value already is a net flow (it needs at least two kinds, for example cortical and
+   deep nodes). A method whose
    ``report_kind`` is ``spectrum`` (see ``dirconn-bids list-methods``) also gets
    ``<method>/spectra`` when its full result has at least three frequencies and more frequencies
    than configured bands (the bands of the sidecar, ``broadband`` not counted): both directions of
@@ -85,7 +88,7 @@ Connectivity
    and net-direction figures but no ``spectra``. A method whose ``report_kind`` is ``time_frequency`` (``adtf``,
    ``tpdc``, ``wdtf``) gets ``<method>/tf``, maps for up to six node pairs, instead of the
    matrices. The pairs are chosen by the rule in the caption:
-   significant pairs first, then the largest band values.
+   significant pairs first, then the largest ``|value|`` of a band.
 
 Controls
    *Do time-reversed and ordinary Granger causality agree on the direction?* ``trgc/matrix`` is the
@@ -98,7 +101,7 @@ Statistics
    *How was each result tested, and what is significant?* ``<method>/tests`` lists the tests that were
    run: band, test, generator, block (samples), number of surrogates, seed and the shape of the p-value
    array (a built-in test shows its source sentence instead of a generator). ``<method>/significant``
-   lists the significant rows ordered by adjusted p value and then by value, at most 200
+   lists the significant rows ordered by adjusted p value and then by ``|value|``, at most 200
    ("No edge is significant after correction." when there is none);
    ``<method>/pvalues`` is the histogram of the p values; ``<method>/sig-time`` is the number of
    significant pairs over time, for time-resolved results that were tested. Results that were not

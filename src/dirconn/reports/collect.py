@@ -73,6 +73,16 @@ class MethodOutput:
         return None if self.edges is None else read_edges(self.edges)
 
     @property
+    def signed(self) -> bool:
+        """Whether a table value can be negative (``Signed``; false when not recorded)."""
+        return self.sidecar.get("Signed") is True
+
+    @property
+    def antisymmetric(self) -> bool:
+        """Whether ``value(j, i) = -value(i, j)`` (``Antisymmetric``; false when not recorded)."""
+        return self.sidecar.get("Antisymmetric") is True
+
+    @property
     def statistics_note(self) -> str | None:
         """Why the result is untested (``StatisticsNote`` of the sidecar), if recorded."""
         note = self.sidecar.get("StatisticsNote")

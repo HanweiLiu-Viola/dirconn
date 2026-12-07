@@ -185,8 +185,13 @@ def band_matrix_svg(
         return svg_of(fig)
 
 
-def net_direction_svg(edges: pd.DataFrame, kinds: Mapping[str, str], band: str) -> str:
-    """Draw ``value(i -> j) - value(j -> i)`` for node pairs of different kinds.
+def net_direction_svg(
+    edges: pd.DataFrame, kinds: Mapping[str, str], band: str, *, antisymmetric: bool = False
+) -> str:
+    """Draw the net direction of node pairs of different kinds.
+
+    The net direction is ``value(i -> j) - value(j -> i)``, or ``value(i -> j)`` itself for an
+    antisymmetric measure, whose value already is a net flow (a difference would count it twice).
 
     Parameters
     ----------
@@ -196,6 +201,9 @@ def net_direction_svg(edges: pd.DataFrame, kinds: Mapping[str, str], band: str) 
         Node kind by node name.
     band : str
         The band to draw.
+    antisymmetric : bool, default False
+        Whether ``value(j -> i) = -value(i -> j)`` by construction (``Antisymmetric`` in the
+        sidecar).
 
     Returns
     -------
@@ -222,7 +230,7 @@ def net_direction_svg(edges: pd.DataFrame, kinds: Mapping[str, str], band: str) 
         if i == j or key in seen or i not in kinds or j not in kinds or kinds[i] == kinds[j]:
             continue
         seen.add(key)
-        diff = forward - table.get((j, i), float("nan"))
+        diff = forward if antisymmetric else forward - table.get((j, i), float("nan"))
         if math.isfinite(diff):
             pairs.append((i, j, diff))
     if not pairs:
@@ -235,7 +243,7 @@ def net_direction_svg(edges: pd.DataFrame, kinds: Mapping[str, str], band: str) 
         ax.set_yticks(positions, labels=[f"{i} → {j}" for i, j, _ in pairs])
         ax.invert_yaxis()
         ax.axvline(0.0, color="0.3", linewidth=0.8)
-        ax.set_xlabel("value(i → j) − value(j → i)")
+        ax.set_xlabel("value(i → j)" if antisymmetric else "value(i → j) − value(j → i)")
         ax.set_title(f"Net direction, {band}")
         return svg_of(fig)
 
