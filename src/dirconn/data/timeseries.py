@@ -167,7 +167,7 @@ class TimeSeries:
         """
         if self.segments is not None:
             return self.segments
-        valid = np.ones((self.n_trials, self.n_times), dtype=bool)
+        valid: np.ndarray = np.ones((self.n_trials, self.n_times), dtype=bool)
         if self.valid is not None:
             valid = np.asarray(self.valid)
         return _number_runs(valid, valid)
