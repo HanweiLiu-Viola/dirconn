@@ -103,7 +103,7 @@ def order_stability_check(
         from dirconn.methods.mvar import row_mask
 
         def n_rows(k: int) -> int:
-            rows = row_mask(data.valid, data.predict, k, data.n_times)
+            rows = row_mask(data.valid, data.predict, k, data.n_times, segments=data.segments)
             return int(rows.sum()) if rows is not None else data.n_trials * (data.n_times - k)
 
         orders = [k for k in orders if k * data.n_channels <= SAMPLING_RATIO_WARN * n_rows(k)]

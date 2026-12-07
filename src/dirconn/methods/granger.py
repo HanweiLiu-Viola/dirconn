@@ -30,7 +30,7 @@ from dirconn.methods.mvar import (
     fit_var,
     lagged_design,
     masks_of,
-    row_mask,
+    whiteness_grid,
 )
 from dirconn.methods.statespace import state_space_gc
 
@@ -183,9 +183,9 @@ class GC(Estimator):
                 )
             )
         elif self.check_whiteness:
-            rows = row_mask(data.valid, data.predict, order, data.n_times)
+            grid = whiteness_grid(data, order)
             checks.append(
-                residual_whiteness_check(residuals, data.n_trials, order, rows=rows, stacklevel=4)
+                residual_whiteness_check(residuals, data.n_trials, order, **grid, stacklevel=4)
             )
         if selection is not None:
             checks.append(order_boundary_check(selection, stacklevel=4))

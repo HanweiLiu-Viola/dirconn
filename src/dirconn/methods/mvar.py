@@ -54,17 +54,22 @@ def row_mask(
     order: int,
     n_times: int,
     start: int | None = None,
+    *,
+    segments: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """Return which regression rows of a VAR problem are used, or ``None`` when all are.
 
     The row that predicts sample ``t`` (``start <= t < n_times``) of a trial is used when
     ``predict[t]`` is true and ``valid[t - order .. t]`` are all true: the predicted value and every
-    regressor are valid samples.
+    regressor are valid samples. With ``segments``, ``segments[t - order .. t]`` must also all be
+    equal, so that no lag window spans two segments.
 
     Parameters
     ----------
     valid, predict : ndarray of bool, shape (n_trials, n_times), or None
         The masks of a :class:`~dirconn.TimeSeries`; ``None`` means all true.
+    segments : ndarray of int, shape (n_trials, n_times), optional
+        :attr:`~dirconn.TimeSeries.segments`; ``None`` adds no condition.
     order : int
         Number of lags.
     n_times : int
@@ -77,12 +82,13 @@ def row_mask(
     ndarray of bool, shape (n_trials, n_times - start), or None
         Rows in the layout of :func:`lagged_design` (trial after trial); ``None`` without masks.
     """
-    if valid is None and predict is None:
+    if valid is None and predict is None and segments is None:
         return None
     order = _check_order(order)
     start = order if start is None else int(start)
-    n_trials = (valid if valid is not None else predict).shape[0]  # type: ignore[union-attr]
-    for name, mask in (("valid", valid), ("predict", predict)):
+    given = next(m for m in (valid, predict, segments) if m is not None)
+    n_trials = given.shape[0]
+    for name, mask in (("valid", valid), ("predict", predict), ("segments", segments)):
         if mask is not None and mask.shape != (n_trials, n_times):
             raise ValueError(
                 f"{name} must have shape (n_trials, n_times) = {(n_trials, n_times)}, "
@@ -94,7 +100,37 @@ def row_mask(
     if valid is not None:
         for k in range(order + 1):
             rows &= valid[:, start - k : n_times - k]
+    if segments is not None:
+        current = segments[:, start:]
+        for k in range(1, order + 1):
+            rows &= segments[:, start - k : n_times - k] == current
     return rows
+
+
+def seam_blocks(valid: np.ndarray | None, segments: np.ndarray) -> np.ndarray:
+    """Count the seams up to every sample: where two touching valid samples change segment.
+
+    A seam lies before sample ``t`` when ``valid[t - 1]`` and ``valid[t]`` are true and
+    ``segments[t - 1] != segments[t]``, as where :meth:`~dirconn.TimeSeries.concatenate` joins
+    two records. Two samples with the same count have no seam between them.
+
+    Parameters
+    ----------
+    valid : ndarray of bool, shape (n_trials, n_times), or None
+        ``None`` means all true.
+    segments : ndarray of int, shape (n_trials, n_times)
+        The segments.
+
+    Returns
+    -------
+    ndarray of int, shape (n_trials, n_times)
+        The number of seams at or before every sample, per trial.
+    """
+    segments = np.asarray(segments)
+    ok = np.ones(segments.shape, dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
+    seam = np.zeros(segments.shape, dtype=np.int64)
+    seam[:, 1:] = ok[:, :-1] & ok[:, 1:] & (segments[:, 1:] != segments[:, :-1])
+    return np.cumsum(seam, axis=1)
 
 
 def lagged_design(
@@ -104,6 +140,7 @@ def lagged_design(
     *,
     valid: np.ndarray | None = None,
     predict: np.ndarray | None = None,
+    segments: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Build the regression problem of a VAR model from trials.
 
@@ -119,6 +156,8 @@ def lagged_design(
     valid, predict : ndarray of bool, shape (n_trials, n_times), optional
         Per-sample masks (see :class:`~dirconn.TimeSeries`). Only the rows selected by
         :func:`row_mask` are returned, in the same order; without masks every row is.
+    segments : ndarray of int, shape (n_trials, n_times), optional
+        Segments of the samples; a row whose lag window spans two segments is left out.
 
     Returns
     -------
@@ -147,13 +186,13 @@ def lagged_design(
 
     y = block(start, n_times)
     design = np.hstack([block(start - k, n_times - k) for k in range(1, order + 1)])
-    for name, mask in (("valid", valid), ("predict", predict)):
+    for name, mask in (("valid", valid), ("predict", predict), ("segments", segments)):
         if mask is not None and np.shape(mask) != (x.shape[0], n_times):
             raise ValueError(
                 f"{name} must have the shape (n_trials, n_times) of the data, "
                 f"{(x.shape[0], n_times)}, got {np.shape(mask)}."
             )
-    rows = row_mask(valid, predict, order, n_times, start)
+    rows = row_mask(valid, predict, order, n_times, start, segments=segments)
     if rows is not None:
         used = rows.ravel()
         y, design = y[used], design[used]
@@ -217,11 +256,21 @@ class Masks(TypedDict):
 
     valid: np.ndarray | None
     predict: np.ndarray | None
+    segments: np.ndarray | None
 
 
 def masks_of(data: TimeSeries) -> Masks:
-    """Return the masks of ``data`` as keyword arguments for :func:`lagged_design`."""
-    return {"valid": data.valid, "predict": data.predict}
+    """Return the masks and segments of ``data`` as keyword arguments for :func:`lagged_design`."""
+    return {"valid": data.valid, "predict": data.predict, "segments": data.segments}
+
+
+def whiteness_grid(data: TimeSeries, order: int) -> dict[str, Any]:
+    """Return ``rows`` and ``seams`` of ``data`` for :func:`residual_whiteness_check`."""
+    rows = row_mask(data.valid, data.predict, order, data.n_times, segments=data.segments)
+    seams = None
+    if data.segments is not None:
+        seams = seam_blocks(data.valid, data.segments)[:, order:]
+    return {"rows": rows, "seams": seams}
 
 
 @dataclass(frozen=True, eq=False)
@@ -599,7 +648,7 @@ def select_order(
     arrays = {name: np.asarray(values) for name, values in curves.items()}
     cv_curve = scheme = folds = None
     if criterion == "cv":
-        rows = row_mask(data.valid, data.predict, max_order, x.shape[2])
+        rows = row_mask(data.valid, data.predict, max_order, x.shape[2], segments=data.segments)
         if rows is None:
             rows = np.ones((x.shape[0], x.shape[2] - max_order), dtype=bool)
         scheme, splits = split_rows(rows, n_folds, gap=max_order)
