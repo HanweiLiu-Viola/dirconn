@@ -12,16 +12,25 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mne_bids import BIDSPath, get_bids_path_from_fname
+
+if TYPE_CHECKING:
+    from dirconn.workflows.config import ExcludeEntry
 
 __all__ = ["InputDiscoveryError", "InputUnit", "derivatives_root", "discover"]
 
 _SUFFIXES = ["eeg", "meg", "ieeg"]
 _EXTENSIONS = [".fif", ".vhdr", ".edf", ".set"]
-_FILTER_KEYS = ("subject", "session", "task", "run")
-_PREFIX = {"subject": "sub-", "session": "ses-", "task": "task-", "run": "run-"}
+_FILTER_KEYS = ("subject", "session", "task", "acquisition", "run")
+_PREFIX = {
+    "subject": "sub-",
+    "session": "ses-",
+    "task": "task-",
+    "acquisition": "acq-",
+    "run": "run-",
+}
 
 
 class InputDiscoveryError(ValueError):
@@ -81,6 +90,8 @@ class InputUnit:
         ``.json`` sidecar, ``channels.tsv`` and ``events.tsv`` if present.
     sha256 : str
         Hex digest over the concatenated bytes of ``files``, in order.
+    acquisition : str or None
+        The ``acq`` entity without its prefix; last so that existing keyword construction works.
     """
 
     subject: str
@@ -92,19 +103,21 @@ class InputUnit:
     root: Path
     files: tuple[Path, ...]
     sha256: str
+    acquisition: str | None = None
 
     def entities(self) -> dict[str, str]:
-        """Entity values that are set, keyed ``sub``, ``ses``, ``task``, ``run``."""
+        """Entity values that are set, keyed ``sub``, ``ses``, ``task``, ``acq``, ``run``."""
         pairs = (
             ("sub", self.subject),
             ("ses", self.session),
             ("task", self.task),
+            ("acq", self.acquisition),
             ("run", self.run),
         )
         return {key: value for key, value in pairs if value}
 
     def label(self) -> str:
-        """Human-readable identifier, e.g. ``sub-01_ses-01_task-rest_run-1``."""
+        """Human-readable identifier, e.g. ``sub-01_ses-01_task-rest_acq-MedOn_run-1``."""
         return "_".join(f"{key}-{value}" for key, value in self.entities().items())
 
 
@@ -246,6 +259,17 @@ def _unit_files(data_file: Path) -> tuple[Path, ...]:
     return tuple(files)
 
 
+def _matches(entry: ExcludeEntry, key: tuple[str, ...]) -> bool:
+    """Whether an exclusion entry names the recording with entities ``key``."""
+    wanted = (entry.sub, entry.ses, entry.task, entry.acq, entry.run)
+    return all((w or "") == k for w, k in zip(wanted, key, strict=True))
+
+
+def _key_label(key: tuple[str, ...]) -> str:
+    names = ("sub", "ses", "task", "acq", "run")
+    return "_".join(f"{n}-{v}" for n, v in zip(names, key, strict=True) if v)
+
+
 def discover(
     bids_dir: Path,
     *,
@@ -256,8 +280,10 @@ def discover(
     session_ids: Sequence[str] | None = None,
     task_ids: Sequence[str] | None = None,
     run_ids: Sequence[str] | None = None,
+    acquisition_ids: Sequence[str] | None = None,
     filter_file: Path | None = None,
     exclude: Path | None = None,
+    excluded_recordings: Sequence[ExcludeEntry] = (),
 ) -> list[InputUnit]:
     """Find the recordings of a run.
 
@@ -271,23 +297,29 @@ def discover(
         BIDS datatypes to search, e.g. ``["eeg"]``.
     description : str, optional
         Required ``desc-`` entity at ``level="roi"``; ``None`` accepts any.
-    participant_labels, session_ids, task_ids, run_ids : sequence of str, optional
-        Entity filters; values may carry the ``sub-`` / ``ses-`` / ``task-`` / ``run-`` prefix.
+    participant_labels, session_ids, task_ids, run_ids, acquisition_ids : sequence of str, optional
+        Entity filters; values may carry the ``sub-`` / ``ses-`` / ``task-`` / ``run-`` /
+        ``acq-`` prefix.
     filter_file : Path, optional
-        JSON file with the keys ``subject session task run`` (lists of values). Combined with the
-        other filters by intersection.
+        JSON file with the keys ``subject session task acquisition run`` (lists of values).
+        Combined with the other filters by intersection.
     exclude : Path, optional
         Dataset that is never an input at ``level="roi"``, see `derivatives_root`.
+    excluded_recordings : sequence of ExcludeEntry
+        Recordings to leave out (``input.exclude``). They are matched against every recording of
+        the dataset at this level, data types and description, before the entity filters, so an
+        entry stays valid when only some participants are run.
 
     Returns
     -------
     list of InputUnit
-        Sorted by ``(subject, session, task, run)``.
+        Sorted by ``(subject, session, task, acquisition, run)``.
 
     Raises
     ------
     InputDiscoveryError
-        If nothing matches, the dataset layout is ambiguous, or a filter file is invalid.
+        If nothing matches, the dataset layout is ambiguous, a filter file is invalid, or an
+        entry of ``excluded_recordings`` does not match exactly one recording.
     """
     if level not in ("roi", "sensor"):
         raise InputDiscoveryError(f"Unknown input level {level!r}; use 'roi' or 'sensor'.")
@@ -297,13 +329,15 @@ def discover(
         "subject": _normalise(participant_labels, "subject"),
         "session": _normalise(session_ids, "session"),
         "task": _normalise(task_ids, "task"),
+        "acquisition": _normalise(acquisition_ids, "acquisition"),
         "run": _normalise(run_ids, "run"),
     }
     from_file = _read_filter_file(filter_file) if filter_file is not None else {}
     filters = _combine_filters(cli, from_file)
 
     paths = _find_recordings(root, datatypes)
-    groups: dict[tuple[str, str, str, str], list[Any]] = {}
+    matched: list[set[tuple[str, ...]]] = [set() for _ in excluded_recordings]
+    groups: dict[tuple[str, str, str, str, str], list[Any]] = {}
     derivatives_dir = root / "derivatives"
     for path in paths:
         if level == "sensor" and derivatives_dir in Path(path.fpath).parents:
@@ -314,19 +348,34 @@ def discover(
             "subject": path.subject,
             "session": path.session,
             "task": path.task,
+            "acquisition": path.acquisition,
             "run": path.run,
         }
-        if any(
-            key in filters and (entities[key] or "") not in filters[key] for key in _FILTER_KEYS
-        ):
-            continue
         group_key = (
             entities["subject"] or "",
             entities["session"] or "",
             entities["task"] or "",
+            entities["acquisition"] or "",
             entities["run"] or "",
         )
+        hits = [i for i, entry in enumerate(excluded_recordings) if _matches(entry, group_key)]
+        for i in hits:
+            matched[i].add(group_key)
+        if hits:
+            continue
+        if any(
+            key in filters and (entities[key] or "") not in filters[key] for key in _FILTER_KEYS
+        ):
+            continue
         groups.setdefault(group_key, []).append(path)
+    for entry, keys in zip(excluded_recordings, matched, strict=True):
+        if len(keys) != 1:
+            found = "".join(f"; {_key_label(k)}" for k in sorted(keys))
+            raise InputDiscoveryError(
+                f"input.exclude entry {entry.label()} (reason: {entry.reason}) matches "
+                f"{len(keys)} recordings{found}; an entry must name every entity of exactly one "
+                "recording."
+            )
 
     units: list[InputUnit] = []
     for group_key in sorted(groups):
@@ -339,7 +388,7 @@ def discover(
             )
         path = members[0]
         files = _unit_files(Path(path.fpath).resolve())
-        subject, session, task, run = group_key
+        subject, session, task, acquisition, run = group_key
         units.append(
             InputUnit(
                 subject=subject,
@@ -351,6 +400,7 @@ def discover(
                 root=root,
                 files=files,
                 sha256=_sha256(files),
+                acquisition=acquisition or None,
             )
         )
     if not units:

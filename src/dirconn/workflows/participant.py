@@ -297,6 +297,7 @@ def _prepared(unit: InputUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSerie
         session=unit.session,
         task=unit.task,
         run=unit.run,
+        acquisition=unit.acquisition,
         datatype=unit.datatype,
         level=unit.level,
         description=cfg.input.description,
@@ -652,6 +653,7 @@ def run_participant(
             finished=datetime.now(timezone.utc),
             resources=resources,
             summary=summary,
+            excluded=[{"label": e.label(), "reason": e.reason} for e in cfg.input.exclude],
         )
         (run_dir / "provenance.json").write_text(
             json.dumps(record, indent=2) + "\n", encoding="utf-8"

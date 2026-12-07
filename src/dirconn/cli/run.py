@@ -237,6 +237,7 @@ def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
             run_ids=args.run_id,
             filter_file=args.bids_filter_file,
             exclude=derivative_root(out_dir),
+            excluded_recordings=cfg.input.exclude,
         )
     except InputDiscoveryError as exc:
         error(str(exc))

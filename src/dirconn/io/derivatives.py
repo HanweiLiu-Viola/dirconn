@@ -46,7 +46,7 @@ BROADBAND = "broadband"
 EDGE_COLUMNS = ("source", "target", "band", "value", "p", "p_adj", "significant")
 TIME_EDGE_COLUMNS = ("source", "target", "band", "time", "value", "p", "p_adj", "significant")
 """Columns of the edge table of a time-resolved result: one row per pair, band and time point."""
-_ENTITY_ORDER = ("sub", "ses", "task", "run")
+_ENTITY_ORDER = ("sub", "ses", "task", "acq", "run")
 
 
 class BandTestLike(Protocol):

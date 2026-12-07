@@ -668,3 +668,16 @@ def test_report_failure_in_reports_only_writes_a_crash_file(
     assert "no report today" in (crash_dir / "crash-report-01.txt").read_text(encoding="utf-8")
     assert (root / "logs" / "CITATION.md").is_file()
     assert "dirconn-bids: error: " in capsys.readouterr().err
+
+
+def test_exclude_entry_matching_nothing_exits_two(
+    bids_tiny_copy: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    text = TEST_CONFIG + '\n[[input.exclude]]\nsub = "01"\ntask = "sleep"\nreason = "x"\n'
+    code = _main(
+        bids_tiny_copy, tmp_path / "out", _write_config(tmp_path, text), "--skip-bids-validation"
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "matches 0 recordings" in err
+    assert "sub-01_task-sleep" in err

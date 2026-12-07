@@ -48,7 +48,7 @@ The tree
        prepared-<hash>.npz                           prepared-series cache
        prepared-<hash>.json
 
-File names carry the entities of the input recording in the order ``sub ses task run``, then
+File names carry the entities of the input recording in the order ``sub ses task acq run``, then
 ``desc-<method>`` (the name in ``estimation.methods``, or ``trgc`` for the time-reversal control),
 then the suffix. The data type directory is that of the input.
 

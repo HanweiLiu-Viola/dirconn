@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-from dirconn.workflows.provenance import PACKAGE_DIR, git_revision
+from dirconn.workflows.executor import RunSummary
+from dirconn.workflows.provenance import PACKAGE_DIR, Resources, git_revision, run_provenance
 
 SOURCE_ROOT = PACKAGE_DIR.parent.parent
 
@@ -62,3 +64,20 @@ def test_git_revision_of_the_source_tree() -> None:
         pytest.skip("not running from a git checkout")
     revision = git_revision(SOURCE_ROOT)
     assert revision is not None and re.fullmatch(r"[0-9a-f]{40}", revision)
+
+
+def test_run_provenance_lists_the_excluded_recordings(tmp_path: Path) -> None:
+    excluded = [{"label": "sub-01_task-rest_acq-MedOn", "reason": "no ROI"}]
+    now = datetime.now(timezone.utc)
+    record = run_provenance(
+        argv=["dirconn-bids"],
+        cfg_hash="0",
+        analysis_hash="0",
+        units=[],
+        started=now,
+        finished=now,
+        resources=Resources(nprocs=1, omp_nthreads=1, mem_mb=None, work_dir=tmp_path),
+        summary=RunSummary(done=0, skipped=0, failed=0, failures=()),
+        excluded=excluded,
+    )
+    assert record["excluded"] == excluded

@@ -81,6 +81,7 @@ def write_roi_bids(
     description: str,
     session: str | None = None,
     run: int | str | None = None,
+    acquisition: str | None = None,
     datatype: str = "eeg",
     source_space: str | None = None,
     inverse_method: str | None = None,
@@ -109,8 +110,8 @@ def write_roi_bids(
         BIDS entities.
     description : str
         Value of the ``desc`` entity, which is mandatory for derivatives (for example ``"dk"``).
-    session, run : optional
-        BIDS entities.
+    session, run, acquisition : optional
+        BIDS entities (``acquisition`` is the ``acq`` entity).
     datatype : {"eeg", "meg", "ieeg"}
         Directory and suffix to use, normally the modality the regions were reconstructed from.
     source_space, inverse_method, roi_extraction, source_orientation, leakage_correction : str
@@ -139,6 +140,7 @@ def write_roi_bids(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         description=description,
         root=root,
@@ -242,6 +244,7 @@ def read_bids(
     task: str,
     session: str | None = None,
     run: int | str | None = None,
+    acquisition: str | None = None,
     datatype: str | None = None,
     level: str = "sensor",
     description: str | None = None,
@@ -256,8 +259,8 @@ def read_bids(
         Root of the BIDS dataset, or of the derivatives dataset when ``level="roi"``.
     subject, task : str
         BIDS entities.
-    session, run : optional
-        BIDS entities.
+    session, run, acquisition : optional
+        BIDS entities (``acquisition`` is the ``acq`` entity).
     datatype : {"eeg", "meg", "ieeg"}, optional
         Inferred from the directory when only one exists.
     level : {"sensor", "roi"}
@@ -288,8 +291,12 @@ def read_bids(
     datatype = datatype or _infer_datatype(root, subject, session)
     if level == "roi":
         assert description is not None
-        return _read_roi(root, subject, task, session, run, datatype, description, nan)
-    return _read_sensor(root, subject, task, session, run, datatype, nan, bad_annotations)
+        return _read_roi(
+            root, subject, task, session, run, datatype, description, nan, acquisition=acquisition
+        )
+    return _read_sensor(
+        root, subject, task, session, run, datatype, nan, bad_annotations, acquisition=acquisition
+    )
 
 
 def _read_sensor(
@@ -301,6 +308,8 @@ def _read_sensor(
     datatype: str,
     nan: str,
     bad_annotations: str = "ignore",
+    *,
+    acquisition: str | None = None,
 ) -> TimeSeries:
     from mne_bids import BIDSPath, read_raw_bids
 
@@ -308,6 +317,7 @@ def _read_sensor(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         root=root,
         datatype=datatype,
@@ -359,6 +369,8 @@ def _read_roi(
     datatype: str,
     description: str,
     nan: str = "raise",
+    *,
+    acquisition: str | None = None,
 ) -> TimeSeries:
     import mne
     from mne_bids import BIDSPath
@@ -367,6 +379,7 @@ def _read_roi(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         description=description,
         root=root,

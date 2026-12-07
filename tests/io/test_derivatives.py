@@ -349,3 +349,17 @@ def test_unknown_method_flags_are_inferred(tmp_path):
         _write(tmp_path / "b", [], {"x": plain}, conn=plain).json.read_text(encoding="utf-8")
     )
     assert (meta["Signed"], meta["Antisymmetric"]) == (False, False)
+
+
+def test_acq_goes_between_task_and_run():
+    name = filename(
+        {"sub": "01", "task": "rest", "acq": "MedOff", "run": "1"},
+        desc="gc",
+        suffix="conn",
+        ext=".nc",
+    )
+    assert name == "sub-01_task-rest_acq-MedOff_run-1_desc-gc_conn.nc"
+    assert (
+        filename({"sub": "01", "task": "rest", "run": "1"}, desc="gc", suffix="conn", ext=".nc")
+        == "sub-01_task-rest_run-1_desc-gc_conn.nc"
+    )

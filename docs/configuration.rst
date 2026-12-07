@@ -91,6 +91,17 @@ Types are TOML types; a list of two numbers is written ``[4.0, 8.0]``.
      - ``"DK"``
      - The ``desc`` entity of the region-level files (the parcellation); ``"null"`` accepts any.
        Ignored at ``level = "sensor"``.
+   * - ``input.exclude``
+     - list of tables
+     - none
+     - Recordings left out of the run, one ``[[input.exclude]]`` table each, with the keys
+       ``sub`` (required), ``ses``, ``task``, ``acq``, ``run`` and ``reason`` (required). An entry
+       must name every entity of the recording (values with or without their prefix) and match
+       exactly one recording of the dataset at this level, data types and description; zero or
+       several matches stop the run with exit code 2. The match is made before
+       ``--participant-label`` and the other filters, so an entry stays valid when only some
+       participants are run. Each excluded recording and its reason are written to the run
+       provenance, and a non-empty list is part of the analysis hash.
 
 ``[prepare]``: preparation before estimation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -350,6 +361,12 @@ every key:
    datatypes = ["meg", "eeg", "ieeg"]     # BIDS data types to include
    node_kinds = ["cortical", "direct"]    # kinds of nodes to keep
    description = "DK"                     # parcellation (BIDS desc entity)
+   # Recordings to leave out, one table each; every entity of the recording and a reason:
+   # [[input.exclude]]
+   # sub = "01"
+   # task = "rest"
+   # acq = "MedOn"
+   # reason = "no STN contact"
 
    [prepare]
    resample_hz = 250.0                    # target sampling rate; every band edge must be < half of it

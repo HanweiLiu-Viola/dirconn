@@ -30,6 +30,7 @@ __all__ = [
     "SURROGATES",
     "ControlsConfig",
     "EstimationConfig",
+    "ExcludeEntry",
     "ExecutionConfig",
     "InputConfig",
     "LockConfig",
@@ -73,6 +74,57 @@ class _Section(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+_ENTITY_KEYS = ("sub", "ses", "task", "acq", "run")
+
+
+class ExcludeEntry(_Section):
+    """One recording left out of the run, with the reason.
+
+    An entry names every entity the recording has: it matches a recording only when all five
+    values are equal, ``None`` meaning that the recording has no such entity. Values may carry
+    their BIDS prefix (``sub-01``); it is removed when read.
+
+    Parameters
+    ----------
+    sub : str
+        Subject label.
+    ses, task, acq, run : str or None
+        The other entities of the recording.
+    reason : str
+        Why the recording is left out; written to the provenance.
+    """
+
+    sub: str
+    ses: str | None = None
+    task: str | None = None
+    acq: str | None = None
+    run: str | None = None
+    reason: str = Field(min_length=1)
+
+    @field_validator(*_ENTITY_KEYS, mode="before")
+    @classmethod
+    def _strip_prefix(cls, value: Any, info: Any) -> Any:
+        value = _null_sentinel(value)
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
+        if isinstance(value, str):
+            prefix = f"{info.field_name}-"
+            if value.startswith(prefix):
+                value = value[len(prefix) :]
+            if not value:
+                raise ValueError(f"{info.field_name} must not be empty.")
+        return value
+
+    def entities(self) -> dict[str, str]:
+        """Return the set entities, keyed ``sub ses task acq run`` in that order."""
+        values = (self.sub, self.ses, self.task, self.acq, self.run)
+        return {key: v for key, v in zip(_ENTITY_KEYS, values, strict=True) if v is not None}
+
+    def label(self) -> str:
+        """Return the label of the recording it names, e.g. ``sub-01_task-rest_acq-MedOn``."""
+        return "_".join(f"{key}-{value}" for key, value in self.entities().items())
+
+
 class InputConfig(_Section):
     """What to analyse: node level, data types, node kinds and the parcellation description.
 
@@ -86,12 +138,16 @@ class InputConfig(_Section):
         Kinds of nodes to keep (for example ``"cortical"``, ``"direct"``).
     description : str or None
         BIDS ``desc`` entity selecting the parcellation, or ``None`` for no filter.
+    exclude : tuple of ExcludeEntry
+        Recordings left out of the run (``[[input.exclude]]`` tables). Each entry must match
+        exactly one recording of the dataset, before any participant or filter-file selection.
     """
 
     level: Literal["roi", "sensor"] = "roi"
     datatypes: tuple[str, ...] = ("meg", "eeg", "ieeg")
     node_kinds: tuple[str, ...] = ("cortical", "direct")
     description: str | None = "DK"
+    exclude: tuple[ExcludeEntry, ...] = ()
 
     _description_null = field_validator("description", mode="before")(_null_sentinel)
 
@@ -488,11 +544,15 @@ def analysis_hash(cfg: PipelineConfig) -> str:
     Returns
     -------
     str
-        Digest over ``prepare``, ``estimation``, ``statistics`` and ``controls`` only, so changing
-        ``input``, ``output`` or ``execution`` leaves it unchanged.
+        Digest over ``prepare``, ``estimation``, ``statistics`` and ``controls``, plus
+        ``input.exclude`` when it is not empty; the rest of ``input``, ``output`` and
+        ``execution`` leave it unchanged.
     """
     dump = cfg.model_dump(mode="json")
-    return _digest({k: dump[k] for k in ("prepare", "estimation", "statistics", "controls")})
+    hashed = {k: dump[k] for k in ("prepare", "estimation", "statistics", "controls")}
+    if cfg.input.exclude:
+        hashed["input_exclude"] = dump["input"]["exclude"]
+    return _digest(hashed)
 
 
 def _scalar(value: Any) -> str:
@@ -516,15 +576,35 @@ def _key(name: str) -> str:
     return name if _BARE_KEY.match(name) else json.dumps(name)
 
 
+def _is_table_array(value: Any) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and bool(value)
+        and all(isinstance(v, Mapping) for v in value)
+    )
+
+
 def _to_toml(mapping: Mapping[str, Any], _prefix: tuple[str, ...] = ()) -> str:
-    """Serialise nested mappings as TOML: scalars first, then ``[a.b]`` sub-tables depth-first."""
-    scalars = [(k, v) for k, v in mapping.items() if not isinstance(v, Mapping)]
+    """Serialise nested mappings as TOML.
+
+    Scalars come first, then ``[[a.b]]`` arrays of tables (sequences of mappings, whose ``None``
+    values are left out), then ``[a.b]`` sub-tables depth-first.
+    """
+    arrays = [(k, v) for k, v in mapping.items() if _is_table_array(v)]
+    scalars = [
+        (k, v) for k, v in mapping.items() if not isinstance(v, Mapping) and not _is_table_array(v)
+    ]
     tables = [(k, v) for k, v in mapping.items() if isinstance(v, Mapping)]
     lines: list[str] = []
-    if _prefix and (scalars or not tables):
+    if _prefix and (scalars or not (tables or arrays)):
         lines.append("[" + ".".join(_key(p) for p in _prefix) + "]")
     lines.extend(f"{_key(k)} = {_scalar(v)}" for k, v in scalars)
     out = "\n".join(lines) + "\n" if lines else ""
+    for k, rows in arrays:
+        header = "[[" + ".".join(_key(p) for p in (*_prefix, k)) + "]]"
+        for row in rows:
+            body = [f"{_key(rk)} = {_scalar(rv)}" for rk, rv in row.items() if rv is not None]
+            out += ("\n" if out else "") + "\n".join([header, *body]) + "\n"
     for k, v in tables:
         sub = _to_toml(v, (*_prefix, k))
         if sub:

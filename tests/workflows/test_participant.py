@@ -209,11 +209,13 @@ def test_provenance_lists_inputs_and_counts(first_run: Run) -> None:
         "image",
         "git",
         "inputs",
+        "excluded",
         "config_hash",
         "analysis_hash",
         "resources",
         "tasks",
     }
+    assert prov["excluded"] == []
     assert prov["command"][0] == "dirconn"
     assert prov["started"] <= prov["finished"]
     assert prov["versions"]["dirconn"] == dirconn.__version__

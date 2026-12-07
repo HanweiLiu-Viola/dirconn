@@ -79,8 +79,8 @@ Selecting the inputs
 ``--run-id ID [ID ...]``
    Runs, with or without ``run-``.
 ``--bids-filter-file FILE``
-   A JSON object whose keys are among ``subject``, ``session``, ``task`` and ``run``, each holding a
-   list of values (prefixes allowed)::
+   A JSON object whose keys are among ``subject``, ``session``, ``task``, ``acquisition`` and
+   ``run``, each holding a list of values (prefixes allowed)::
 
       {"subject": ["01", "02"], "task": ["rest"]}
 
@@ -91,7 +91,8 @@ Selecting the inputs
 
 A recording with a session is skipped by ``--session-id`` filters that do not list it; one without a
 session passes no ``--session-id`` filter. Several data files for one recording (split files) are an
-error. Recordings are processed in the order (subject, session, task, run).
+error. Recordings are processed in the order (subject, session, task, acquisition, run). The
+``acq`` entity has no command-line option; select it with the filter file.
 
 Configuration
 -------------

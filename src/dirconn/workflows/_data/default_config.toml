@@ -10,6 +10,12 @@ level = "roi"                          # "roi" (parcellated sources) or "sensor"
 datatypes = ["meg", "eeg", "ieeg"]     # BIDS data types to include
 node_kinds = ["cortical", "direct"]    # kinds of nodes to keep
 description = "DK"                     # parcellation (BIDS desc entity)
+# Recordings to leave out, one table each; every entity of the recording and a reason:
+# [[input.exclude]]
+# sub = "01"
+# task = "rest"
+# acq = "MedOn"
+# reason = "no STN contact"
 
 [prepare]
 resample_hz = 250.0                    # target sampling rate; every band edge must be < half of it

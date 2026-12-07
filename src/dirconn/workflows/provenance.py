@@ -8,7 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from importlib import metadata
@@ -120,6 +120,7 @@ def run_provenance(
     finished: datetime,
     resources: Resources,
     summary: RunSummary,
+    excluded: Sequence[Mapping[str, str]] = (),
 ) -> dict[str, Any]:
     """Describe a finished run.
 
@@ -137,12 +138,14 @@ def run_provenance(
         Compute resources.
     summary : RunSummary
         Task counts.
+    excluded : sequence of mapping
+        Recordings left out by ``input.exclude``, each ``{"label": ..., "reason": ...}``.
 
     Returns
     -------
     dict
         JSON-serialisable record with the keys ``command started finished hostname platform
-        python versions image git inputs config_hash analysis_hash resources tasks``.
+        python versions image git inputs excluded config_hash analysis_hash resources tasks``.
     """
     res = asdict(resources)
     res["work_dir"] = str(resources.work_dir)
@@ -167,6 +170,7 @@ def run_provenance(
             }
             for unit in units
         ],
+        "excluded": [dict(item) for item in excluded],
         "config_hash": cfg_hash,
         "analysis_hash": analysis_hash,
         "resources": res,
