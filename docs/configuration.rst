@@ -17,8 +17,9 @@ The file
 --------
 
 * **Sections.** ``[input]``, ``[prepare]`` (with ``[prepare.lock]``), ``[estimation]`` (with
-  ``[estimation.bands]`` and one sub-table per method), ``[statistics]``, ``[controls]``, ``[output]``
-  and ``[execution]``, plus the top-level ``schema_version``.
+  ``[estimation.bands]``, the optional ``[estimation.freqs]`` and one sub-table per method),
+  ``[statistics]``, ``[controls]``, ``[output]`` and ``[execution]``, plus the top-level
+  ``schema_version``.
 * **No null in TOML.** TOML has no null value, so the nullable fields (``prepare.resample_hz`` and
   ``input.description``) are switched off with the string ``"null"`` (any case), in the file or with
   ``--set key=null``. The configuration that dirconn writes back (``dirconn.toml`` in the output)
@@ -40,7 +41,8 @@ The file
   estimator. ``estimation.order`` and ``estimation.order_max`` are passed as ``order`` and
   ``max_order`` to the estimators that have these options, unless the sub-table sets them.
 * **Checks across sections.** With ``prepare.resample_hz`` set, every band's upper edge must lie below
-  half of it (the Nyquist frequency). ``statistics.test = "analytic"`` is refused when
+  half of it (the Nyquist frequency), and ``estimation.freqs`` must not end above it.
+  ``statistics.test = "analytic"`` is refused when
   ``estimation.methods`` lists a frequency-resolved method (see ``statistics.test``).
 
 Hashes
@@ -255,6 +257,18 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
      - ``[]``
      - Frequency ranges (for example line noise, ``[[49.0, 51.0]]``) set to NaN in the spectrum
        before the band reduction.
+   * - ``estimation.freqs``
+     - sub-table ``[estimation.freqs]`` with ``start`` (>= 0), ``stop`` and ``step`` (> 0) in Hz
+     - unset
+     - An explicit frequency grid, ``np.arange(start, stop + step / 2, step)`` (``start = 1.0``,
+       ``stop = 60.0``, ``step = 0.5`` gives the 119 points 1, 1.5, ..., 60 Hz). ``stop`` must lie
+       above ``start`` and a whole number of steps from it, and at most at the Nyquist frequency:
+       half of ``prepare.resample_hz`` when it is set, and half of each record's sampling rate
+       (checked when the record is estimated). It is passed as ``freqs`` to the estimators that
+       have that option: ``dtf``, ``pdc``, ``gpdc``, ``rpdc``, ``ssgc`` and the time-varying
+       ``adtf``, ``tpdc``, ``wdtf``. The other frequency-resolved methods (``mtgc``, ``imcoh``,
+       ``psi``) keep their own frequency axis. With a grid, no ``[estimation.<method>]`` may set
+       ``freqs``, ``fmax`` or ``n_freqs``. Unset, each estimator uses its default axis.
    * - ``estimation.params.<method>.<key>``
      - any TOML value
      - none
@@ -430,6 +444,13 @@ every key:
    order_max = 30                         # upper bound for criterion-based order selection
    reduce = "mean"                        # band reduction: "mean", "median", "max", "peak_freq"
    exclude_freqs = []                     # [[lo, hi], ...] ranges left out of band reduction
+
+   # An explicit frequency grid, np.arange(start, stop + step / 2, step), for the estimators with a
+   # freqs option (dtf, pdc, gpdc, rpdc, ssgc, adtf, tpdc, wdtf); unset, each keeps its own axis:
+   # [estimation.freqs]
+   # start = 1.0
+   # stop = 60.0                          # whole number of steps from start; <= resample_hz / 2
+   # step = 0.5
 
    # Per-method options go in sub-tables named after the method, for example:
    # [estimation.gc]

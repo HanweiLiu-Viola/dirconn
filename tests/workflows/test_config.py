@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pydantic
 import pytest
 
@@ -12,6 +13,7 @@ from dirconn.workflows.config import (
     SURROGATES,
     EstimationConfig,
     ExcludeEntry,
+    FreqGrid,
     PipelineConfig,
     PrepareConfig,
     StatisticsConfig,
@@ -278,3 +280,71 @@ def test_exclude_round_trips_through_dump_config(tmp_path):
 def test_exclude_reason_is_required():
     with pytest.raises(ValueError, match="reason"):
         PipelineConfig.model_validate({"input": {"exclude": [{"sub": "01", "task": "rest"}]}})
+
+
+HAND_GRID = {"start": 1.0, "stop": 60.0, "step": 0.5}
+
+
+def test_freq_grid_is_the_hand_grid_bitwise():
+    g = FreqGrid(start=1.0, stop=60.0, step=0.5).values()
+    assert g.tobytes() == np.arange(1.0, 60.5, 0.5).tobytes()
+    assert g.size == 119
+
+
+def test_freq_grid_needs_a_whole_number_of_steps():
+    with pytest.raises(pydantic.ValidationError, match="whole number of steps"):
+        FreqGrid(start=1.0, stop=60.3, step=0.5)
+    for bad in (
+        {"start": 10.0, "stop": 10.0, "step": 0.5},
+        {"start": 10.0, "stop": 5.0, "step": 0.5},
+        {"start": -1.0, "stop": 5.0, "step": 0.5},
+        {"start": 1.0, "stop": 5.0, "step": 0.0},
+        {"start": 1.0, "stop": float("inf"), "step": 0.5},
+    ):
+        with pytest.raises(pydantic.ValidationError):
+            FreqGrid(**bad)
+
+
+def test_freqs_above_the_resample_nyquist_are_refused():
+    estimation = EstimationConfig(freqs=FreqGrid(**HAND_GRID))
+    with pytest.raises(pydantic.ValidationError, match="Nyquist") as exc:
+        PipelineConfig(prepare=PrepareConfig(resample_hz=100.0), estimation=estimation)
+    assert "60" in str(exc.value) and "50" in str(exc.value)
+    # R14: the Nyquist frequency itself is allowed
+    cfg = PipelineConfig(prepare=PrepareConfig(resample_hz=120.0), estimation=estimation)
+    assert cfg.estimation.freqs == FreqGrid(**HAND_GRID)
+
+
+def test_freqs_conflict_with_method_frequency_params():
+    grid = FreqGrid(**HAND_GRID)
+    for key, value in (("fmax", 40.0), ("freqs", [1.0, 2.0]), ("n_freqs", 64)):
+        params = {"ssgc": {key: value}}
+        EstimationConfig(methods=("ssgc",), params=params)  # fine without a grid
+        with pytest.raises(pydantic.ValidationError, match="estimation.freqs") as exc:
+            EstimationConfig(methods=("ssgc",), params=params, freqs=grid)
+        assert key in str(exc.value) and "ssgc" in str(exc.value)
+
+
+def test_freqs_round_trip_through_toml(tmp_path):
+    path = tmp_path / "in.toml"
+    path.write_text(
+        '[estimation]\nmethods = ["ssgc"]\n\n[estimation.freqs]\nstart = 1\nstop = 60\n'
+        "step = 0.5\n\n[estimation.ssgc]\nconditional = false\n",
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    assert cfg.estimation.freqs == FreqGrid(**HAND_GRID)
+    assert cfg.estimation.params == {"ssgc": {"conditional": False}}  # freqs is not a method
+    out = tmp_path / "out.toml"
+    dump_config(cfg, out)
+    assert "[estimation.freqs]" in out.read_text(encoding="utf-8")
+    assert load_config(out) == cfg
+    assert config_hash(load_config(out)) == config_hash(cfg)
+    # without a grid
+    plain = PipelineConfig()
+    assert plain.estimation.freqs is None
+    dump_config(plain, out)
+    assert load_config(out) == plain
+    # the grid is part of the analysis
+    gridless = cfg.estimation.model_copy(update={"freqs": None})
+    assert analysis_hash(cfg) != analysis_hash(cfg.model_copy(update={"estimation": gridless}))

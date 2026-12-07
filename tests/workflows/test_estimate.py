@@ -6,6 +6,7 @@ from dirconn.io.readers import read_unit
 from dirconn.workflows.config import (
     ControlsConfig,
     EstimationConfig,
+    FreqGrid,
     PrepareConfig,
     StatisticsConfig,
 )
@@ -299,3 +300,23 @@ def test_psi_bonferroni_corrects_each_pair_once(ts):
         np.testing.assert_array_equal(t.adjusted, expected, strict=False)
         upper = np.triu(np.ones((4, 4), bool), 1)
         np.testing.assert_allclose(t.adjusted[upper], np.minimum(1, t.pvalues[upper] * 6))
+
+
+def test_method_kwargs_puts_the_grid_on_spectral_var_methods(ts):
+    from dirconn.workflows.steps.estimate import method_kwargs
+
+    hand = np.arange(1.0, 60.5, 0.5)
+    cfg = _cfg(methods=("ssgc", "gc", "mtgc"), freqs=FreqGrid(start=1.0, stop=60.0, step=0.5))
+    for record in (None, ts):
+        kwargs = method_kwargs("ssgc", cfg, record)
+        assert kwargs["freqs"].tobytes() == hand.tobytes()
+        assert "fmax" not in kwargs and "n_freqs" not in kwargs
+        assert "freqs" not in method_kwargs("gc", cfg, record)
+        assert "freqs" not in method_kwargs("mtgc", cfg, record)  # R13: own frequency axis
+    assert "freqs" not in method_kwargs("ssgc", _cfg(methods=("ssgc",)), ts)  # no grid configured
+    slow = TimeSeries.from_array(np.zeros((4, 1000)), sfreq=100.0, names=list(ts.names))
+    with pytest.raises(ValueError, match="Nyquist") as exc:
+        method_kwargs("ssgc", cfg, slow)
+    assert "100" in str(exc.value)
+    est = estimate(ts, "ssgc", cfg)
+    assert np.asarray(est.full.freqs).tobytes() == hand.tobytes()

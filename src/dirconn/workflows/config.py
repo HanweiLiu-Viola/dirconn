@@ -16,6 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dirconn.methods.registry import REGISTRY
@@ -32,6 +33,7 @@ __all__ = [
     "EstimationConfig",
     "ExcludeEntry",
     "ExecutionConfig",
+    "FreqGrid",
     "InputConfig",
     "LockConfig",
     "OutputConfig",
@@ -259,6 +261,44 @@ def _default_bands() -> dict[str, tuple[float, float]]:
     return {"theta": (4.0, 8.0), "beta_low": (13.0, 20.0), "beta_high": (20.0, 30.0)}
 
 
+#: Keyword arguments of the spectral estimators that set the frequency axis themselves.
+_FREQUENCY_KEYS = frozenset({"freqs", "fmax", "n_freqs"})
+
+
+class FreqGrid(_Section):
+    """An explicit, evenly spaced frequency grid; the TOML sub-table ``[estimation.freqs]``.
+
+    Parameters
+    ----------
+    start : float
+        First frequency in Hz, at least 0.
+    stop : float
+        Last frequency in Hz, above ``start`` and a whole number of steps from it.
+    step : float
+        Spacing in Hz, above 0.
+    """
+
+    start: float = Field(ge=0, allow_inf_nan=False)
+    stop: float = Field(allow_inf_nan=False)
+    step: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _check(self) -> FreqGrid:
+        if not self.stop > self.start:
+            raise ValueError(f"stop must be above start, got ({self.start}, {self.stop}).")
+        n = (self.stop - self.start) / self.step
+        if abs(n - round(n)) > 1e-9 * max(1.0, n):
+            raise ValueError(
+                f"stop - start must be a whole number of steps; ({self.stop} - {self.start}) / "
+                f"{self.step} = {n:g}. Change stop so that the grid ends on it."
+            )
+        return self
+
+    def values(self) -> np.ndarray:
+        """Return the grid, ``np.arange(start, stop + step / 2, step)``, in Hz."""
+        return np.arange(self.start, self.stop + self.step / 2, self.step)
+
+
 class EstimationConfig(_Section):
     """Connectivity estimation.
 
@@ -277,6 +317,10 @@ class EstimationConfig(_Section):
         How a spectrum is reduced to one value per band.
     exclude_freqs : tuple of (float, float)
         Frequency ranges (for example line noise) excluded from band reduction.
+    freqs : FreqGrid or None
+        Explicit frequency axis of the estimators that take one (the classes with a ``freqs``
+        field); ``None`` keeps each estimator's own axis. Methods with a grid may not set
+        ``freqs``, ``fmax`` or ``n_freqs`` in ``params``.
     params : dict of str to dict
         Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``.
     """
@@ -287,7 +331,10 @@ class EstimationConfig(_Section):
     bands: dict[str, tuple[float, float]] = _default_bands()
     reduce: Literal["mean", "median", "max", "peak_freq"] = "mean"
     exclude_freqs: tuple[tuple[float, float], ...] = ()
+    freqs: FreqGrid | None = None
     params: dict[str, dict[str, Any]] = {}
+
+    _freqs_null = field_validator("freqs", mode="before")(_null_sentinel)
 
     @model_validator(mode="before")
     @classmethod
@@ -340,6 +387,14 @@ class EstimationConfig(_Section):
             raise ValueError(
                 "psi takes its bands from estimation.bands; remove bands from [estimation.psi]."
             )
+        if self.freqs is not None:
+            for method, kwargs in self.params.items():
+                clash = sorted(_FREQUENCY_KEYS & set(kwargs))
+                if clash:
+                    raise ValueError(
+                        f"[estimation.{method}] sets {clash}, which conflicts with "
+                        "estimation.freqs; give the frequency axis in one place only."
+                    )
         return self
 
 
@@ -461,6 +516,12 @@ class PipelineConfig(_Section):
                         f"band {name!r} upper edge {hi} Hz is not below the Nyquist frequency "
                         f"{nyquist} Hz (resample_hz={fs})."
                     )
+            grid = self.estimation.freqs
+            if grid is not None and grid.stop > nyquist:
+                raise ValueError(
+                    f"estimation.freqs stop {grid.stop} Hz is above the Nyquist frequency "
+                    f"{nyquist} Hz (resample_hz={fs})."
+                )
         if self.statistics.test == "analytic":
             banded = [m for m in self.estimation.methods if REGISTRY[m].info.frequency_resolved]
             if banded:
