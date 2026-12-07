@@ -29,8 +29,9 @@ from dirconn.methods.mvar import check_order_spec
 def reverse_time(data: TimeSeries) -> TimeSeries:
     """Return ``data`` with every trial reversed in time, masks and history included.
 
-    Channels, segmentation and ``tmin`` are kept; ``valid`` and ``predict`` are reversed along
-    time together with the samples.
+    Channels, segmentation and ``tmin`` are kept; ``valid``, ``predict`` and ``segments`` are
+    reversed along time together with the samples (the whole time axis, so the segment order is
+    reversed too).
     """
     return TimeSeries(
         data=np.ascontiguousarray(np.asarray(data.data)[:, :, ::-1]),
@@ -41,6 +42,7 @@ def reverse_time(data: TimeSeries) -> TimeSeries:
         valid=None if data.valid is None else np.ascontiguousarray(data.valid[:, ::-1]),
         predict=None if data.predict is None else np.ascontiguousarray(data.predict[:, ::-1]),
         history=data.history,
+        segments=None if data.segments is None else np.ascontiguousarray(data.segments[:, ::-1]),
     )
 
 

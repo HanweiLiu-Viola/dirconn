@@ -25,6 +25,7 @@ from typing import Any
 
 from dirconn.data.result import Connectivity
 from dirconn.data.timeseries import TimeSeries
+from dirconn.io.annotations import AnnotationSelection
 from dirconn.io.derivatives import (
     ResultFiles,
     derivative_root,
@@ -297,11 +298,18 @@ def _prepared(unit: InputUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSerie
         session=unit.session,
         task=unit.task,
         run=unit.run,
+        acquisition=unit.acquisition,
         datatype=unit.datatype,
         level=unit.level,
         description=cfg.input.description,
         node_kinds=cfg.input.node_kinds,
-        bad_annotations="ignore" if cfg.prepare.bad_segments == "ignore" else "mask",
+        annotations=(
+            None
+            if cfg.prepare.bad_segments == "ignore"
+            else AnnotationSelection(
+                keep=cfg.prepare.keep_annotations, bad=cfg.prepare.bad_annotations
+            )
+        ),
     )
     ts = prepare(raw, cfg.prepare, events_tsv=events_tsv_for(unit))
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -652,6 +660,7 @@ def run_participant(
             finished=datetime.now(timezone.utc),
             resources=resources,
             summary=summary,
+            excluded=[{"label": e.label(), "reason": e.reason} for e in cfg.input.exclude],
         )
         (run_dir / "provenance.json").write_text(
             json.dumps(record, indent=2) + "\n", encoding="utf-8"

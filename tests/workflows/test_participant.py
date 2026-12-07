@@ -209,11 +209,13 @@ def test_provenance_lists_inputs_and_counts(first_run: Run) -> None:
         "image",
         "git",
         "inputs",
+        "excluded",
         "config_hash",
         "analysis_hash",
         "resources",
         "tasks",
     }
+    assert prov["excluded"] == []
     assert prov["command"][0] == "dirconn"
     assert prov["started"] <= prov["finished"]
     assert prov["versions"]["dirconn"] == dirconn.__version__
@@ -549,3 +551,32 @@ def test_signed_results_keep_their_sign_in_the_edge_tables(
                 assert value[(t, s, b)] == -v, (desc, s, t, b)
         else:
             assert (edges.value >= 0).all(), desc
+
+
+def test_a_recording_with_nothing_valid_fails_alone(tmp_path: Path) -> None:
+    import mne
+
+    from dirconn import ChannelMeta, TimeSeries, write_roi_bids
+
+    bids = tmp_path / "bids"
+    rng = np.random.default_rng(0)
+    channels = [ChannelMeta("a", node_kind="cortical"), ChannelMeta("b", node_kind="direct")]
+    for task, description in (("rest", "rest"), ("move", "move")):
+        ts = TimeSeries.from_array(rng.standard_normal((2, 3000)), 100.0, channels=channels)
+        ann = mne.Annotations([1.0], [25.0], [description])
+        write_roi_bids(
+            ts,
+            bids / "derivatives" / "roi",
+            subject="01",
+            task=task,
+            description="DK",
+            annotations=ann,
+        )
+    base = BASE_CONFIG.replace("[prepare]\n", '[prepare]\nkeep_annotations = ["rest"]\n')
+    cfg = _config(tmp_path, base=base)
+    run = _run(bids, tmp_path / "out", cfg)
+    assert run.summary.failed == 2  # both tasks of sub-01_task-move
+    assert run.summary.done == 2
+    crashes = [p.read_text(encoding="utf-8") for p in run.summary.run_dir.glob("crash-*.txt")]
+    assert len(crashes) == 2
+    assert all("sub-01_task-move" in c and "no valid sample" in c for c in crashes)

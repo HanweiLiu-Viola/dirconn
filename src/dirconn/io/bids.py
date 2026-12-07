@@ -9,6 +9,7 @@ specification and every file written here says so through the ``Dirconn`` sideca
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from importlib import metadata
@@ -20,6 +21,7 @@ import pandas as pd
 
 from dirconn.data.channels import NODE_KINDS, ChannelMeta
 from dirconn.data.timeseries import TimeSeries
+from dirconn.io.annotations import AnnotationSelection, selection_mask
 
 CONVENTION = "0"
 DATATYPES: tuple[str, ...] = ("eeg", "meg", "ieeg")
@@ -81,6 +83,7 @@ def write_roi_bids(
     description: str,
     session: str | None = None,
     run: int | str | None = None,
+    acquisition: str | None = None,
     datatype: str = "eeg",
     source_space: str | None = None,
     inverse_method: str | None = None,
@@ -88,6 +91,7 @@ def write_roi_bids(
     source_orientation: str | None = None,
     leakage_correction: str | None = None,
     overwrite: bool = False,
+    annotations: Any = None,
 ) -> Any:
     """Write region-level time series as a BIDS-Derivatives dataset (dirconn convention v0).
 
@@ -109,14 +113,19 @@ def write_roi_bids(
         BIDS entities.
     description : str
         Value of the ``desc`` entity, which is mandatory for derivatives (for example ``"dk"``).
-    session, run : optional
-        BIDS entities.
+    session, run, acquisition : optional
+        BIDS entities (``acquisition`` is the ``acq`` entity).
     datatype : {"eeg", "meg", "ieeg"}
         Directory and suffix to use, normally the modality the regions were reconstructed from.
     source_space, inverse_method, roi_extraction, source_orientation, leakage_correction : str
         Processing description recorded in the ``Dirconn`` sidecar entry; omitted when ``None``.
     overwrite : bool
         Replace existing files instead of raising ``FileExistsError``.
+    annotations : mne.Annotations, optional
+        Stored in the FIF file, for example the ``rest`` and ``BAD`` intervals of the recording
+        the regions came from. Onsets are in seconds from the first written sample
+        (``orig_time=None``); subtract ``raw.first_time`` from the onsets of a raw recording.
+        Read them back with ``read_bids(..., annotations=AnnotationSelection(...))``.
 
     Returns
     -------
@@ -139,6 +148,7 @@ def write_roi_bids(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         description=description,
         root=root,
@@ -170,6 +180,8 @@ def write_roi_bids(
     if ts.valid is not None:
         samples = np.where(ts.valid[:, None, :], samples, np.nan)
     raw = mne.io.RawArray(np.concatenate(list(samples), axis=1), info, verbose="error")
+    if annotations is not None:
+        raw.set_annotations(annotations, verbose="error")
     raw.save(path.fpath, overwrite=True, fmt="double", verbose="error")
 
     meta: dict[str, Any] = {
@@ -242,11 +254,13 @@ def read_bids(
     task: str,
     session: str | None = None,
     run: int | str | None = None,
+    acquisition: str | None = None,
     datatype: str | None = None,
     level: str = "sensor",
     description: str | None = None,
     nan: str = "raise",
     bad_annotations: str = "ignore",
+    annotations: AnnotationSelection | None = None,
 ) -> TimeSeries:
     """Read one recording from a BIDS dataset as a :class:`TimeSeries`.
 
@@ -256,8 +270,8 @@ def read_bids(
         Root of the BIDS dataset, or of the derivatives dataset when ``level="roi"``.
     subject, task : str
         BIDS entities.
-    session, run : optional
-        BIDS entities.
+    session, run, acquisition : optional
+        BIDS entities (``acquisition`` is the ``acq`` entity).
     datatype : {"eeg", "meg", "ieeg"}, optional
         Inferred from the directory when only one exists.
     level : {"sensor", "roi"}
@@ -271,6 +285,12 @@ def read_bids(
     bad_annotations : {"ignore", "mask"}
         Sensor level only: ``"mask"`` also marks samples under ``BAD_`` annotations invalid (needs
         ``nan="mask"``). Ignored for ``level="roi"``, where invalid samples are stored as NaN.
+    annotations : AnnotationSelection, optional
+        Both levels: mark invalid every sample outside the ``keep`` annotations (when given) or
+        inside the ``bad`` ones, with the floor/ceil intervals and case-sensitive prefixes of
+        :mod:`dirconn.io.annotations`. Needs ``nan="mask"`` and cannot be combined with
+        ``bad_annotations="mask"``. The mask is applied on the recorded time axis, before an
+        epoched recording is split into trials.
 
     Returns
     -------
@@ -284,12 +304,41 @@ def read_bids(
         _check_datatype(datatype)
     if level == "roi" and not description:
         raise ValueError("description is required for level='roi' (the BIDS desc entity).")
+    if annotations is not None and nan != "mask":
+        raise ValueError("annotations mark samples invalid and need nan='mask'.")
+    if annotations is not None and bad_annotations == "mask":
+        raise ValueError(
+            "Give either annotations or bad_annotations='mask', not both: annotations already "
+            "removes the bad intervals."
+        )
     root = Path(root)
     datatype = datatype or _infer_datatype(root, subject, session)
     if level == "roi":
         assert description is not None
-        return _read_roi(root, subject, task, session, run, datatype, description, nan)
-    return _read_sensor(root, subject, task, session, run, datatype, nan, bad_annotations)
+        return _read_roi(
+            root,
+            subject,
+            task,
+            session,
+            run,
+            datatype,
+            description,
+            nan,
+            acquisition=acquisition,
+            annotations=annotations,
+        )
+    return _read_sensor(
+        root,
+        subject,
+        task,
+        session,
+        run,
+        datatype,
+        nan,
+        bad_annotations,
+        acquisition=acquisition,
+        annotations=annotations,
+    )
 
 
 def _read_sensor(
@@ -301,6 +350,9 @@ def _read_sensor(
     datatype: str,
     nan: str,
     bad_annotations: str = "ignore",
+    *,
+    acquisition: str | None = None,
+    annotations: AnnotationSelection | None = None,
 ) -> TimeSeries:
     from mne_bids import BIDSPath, read_raw_bids
 
@@ -308,6 +360,7 @@ def _read_sensor(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         root=root,
         datatype=datatype,
@@ -316,7 +369,12 @@ def _read_sensor(
     if not path.directory.is_dir():
         raise FileNotFoundError(f"{path.directory} does not exist.")
     raw = read_raw_bids(path, verbose="error")
-    series = TimeSeries.from_mne(raw, nan=nan, bad_annotations=bad_annotations)
+    if annotations is None:
+        series = TimeSeries.from_mne(raw, nan=nan, bad_annotations=bad_annotations)
+    else:
+        series = _with_selection(
+            TimeSeries.from_mne(raw, nan=nan, bad_annotations="ignore"), raw, annotations
+        )
 
     # Epoched recordings are stored as concatenated trials; the sidecar says how to split them.
     sidecar_path = path.copy().update(extension=".json").fpath
@@ -359,6 +417,9 @@ def _read_roi(
     datatype: str,
     description: str,
     nan: str = "raise",
+    *,
+    acquisition: str | None = None,
+    annotations: AnnotationSelection | None = None,
 ) -> TimeSeries:
     import mne
     from mne_bids import BIDSPath
@@ -367,6 +428,7 @@ def _read_roi(
         subject=subject,
         session=session,
         task=task,
+        acquisition=acquisition,
         run=run,
         description=description,
         root=root,
@@ -420,7 +482,7 @@ def _read_roi(
     segmentation = meta["Segmentation"]
     if segmentation == "epoched":
         data = _split_epochs(data, int(meta["NTrials"]), int(meta["EpochLength"]))
-    return TimeSeries.from_array(
+    series = TimeSeries.from_array(
         data,
         float(raw.info["sfreq"]),
         channels=channels,
@@ -428,6 +490,21 @@ def _read_roi(
         tmin=float(meta.get("Tmin", 0.0)),
         nan=nan,
     )
+    return series if annotations is None else _with_selection(series, raw, annotations)
+
+
+def _with_selection(series: TimeSeries, raw: Any, selection: AnnotationSelection) -> TimeSeries:
+    """Mark invalid the samples an annotation selection removes from ``raw``'s time axis.
+
+    ``series`` holds the samples of ``raw`` in order, possibly split into equal trials, so the
+    mask on the recorded axis reshapes to ``(n_trials, n_times)``.
+    """
+    mask = selection_mask(raw, selection)
+    if mask is None:
+        return series
+    mask = mask.reshape(series.n_trials, series.n_times)
+    valid = mask if series.valid is None else series.valid & mask
+    return dataclasses.replace(series, valid=valid)
 
 
 # The simulation layout lives in dirconn.io.simulation_bids, which imports helpers from this

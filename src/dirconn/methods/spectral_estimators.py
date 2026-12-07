@@ -21,7 +21,7 @@ from dirconn.methods.base import (
     sampling_check,
     stability_check,
 )
-from dirconn.methods.mvar import VarFit, check_order_spec, choose_order, fit_var, row_mask
+from dirconn.methods.mvar import VarFit, check_order_spec, choose_order, fit_var, whiteness_grid
 from dirconn.methods.spectral import (
     dtf_from_coefs,
     frequency_grid,
@@ -140,7 +140,7 @@ class _SpectralVAR(Estimator):
                     fit.residuals,
                     series.n_trials,
                     order,
-                    rows=row_mask(series.valid, series.predict, order, series.n_times),
+                    **whiteness_grid(series, order),
                     stacklevel=4,
                 )
             )

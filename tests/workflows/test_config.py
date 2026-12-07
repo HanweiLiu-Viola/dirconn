@@ -11,6 +11,7 @@ from dirconn.workflows.config import (
     CORRECTION_METHODS,
     SURROGATES,
     EstimationConfig,
+    ExcludeEntry,
     PipelineConfig,
     PrepareConfig,
     StatisticsConfig,
@@ -244,3 +245,36 @@ def test_analytic_test_of_a_frequency_resolved_method_is_rejected():
     PipelineConfig(
         estimation=EstimationConfig(methods=("pdc",)), statistics=StatisticsConfig(test="none")
     )
+
+
+def test_exclude_changes_the_analysis_hash_only_when_set():
+    base = PipelineConfig()
+    other = base.model_copy(update={"input": base.input.model_copy(update={"level": "sensor"})})
+    assert analysis_hash(base) == analysis_hash(other)
+    excl = base.model_copy(
+        update={
+            "input": base.input.model_copy(
+                update={"exclude": (ExcludeEntry(sub="01", task="rest", reason="x"),)}
+            )
+        }
+    )
+    assert analysis_hash(excl) != analysis_hash(base)
+
+
+def test_exclude_round_trips_through_dump_config(tmp_path):
+    path = tmp_path / "in.toml"
+    path.write_text(
+        '[[input.exclude]]\nsub = "01"\ntask = "rest"\nreason = "no ROI"\n\n'
+        '[[input.exclude]]\nsub = "02"\nses = "1"\ntask = "rest"\nacq = "MedOn"\nrun = "2"\n'
+        'reason = "too short"\n',
+        encoding="utf-8",
+    )
+    cfg = load_config(path)
+    assert [e.sub for e in cfg.input.exclude] == ["01", "02"]
+    dump_config(cfg, tmp_path / "c.toml")
+    assert load_config(tmp_path / "c.toml") == cfg
+
+
+def test_exclude_reason_is_required():
+    with pytest.raises(ValueError, match="reason"):
+        PipelineConfig.model_validate({"input": {"exclude": [{"sub": "01", "task": "rest"}]}})

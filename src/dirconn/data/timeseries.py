@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -53,6 +53,14 @@ class TimeSeries:
         Steps that produced these data from a recording, oldest first, for example
         :meth:`lock`. Every estimator copies them into the provenance of its result
         (``preprocessing["data_history"]``). Must be JSON serialisable.
+    segments : ndarray of int, shape (n_trials, n_times), optional
+        Segment of every sample: valid samples carry a segment id (``>= 0``), invalid samples
+        ``-1``, so ``segments == -1`` exactly where ``valid`` is ``False``; given alone, it sets
+        ``valid``. Every id is one contiguous run inside one trial; ids need not be consecutive.
+        A VAR model never uses a lag window that spans two segments, even when their samples
+        touch, as they do where :meth:`concatenate` joins two recordings. Two segments in one
+        trial count as a mask (:attr:`has_mask`). ``None`` (default) means the runs of valid
+        samples are the segments (:meth:`effective_segments`).
     """
 
     data: np.ndarray
@@ -63,6 +71,9 @@ class TimeSeries:
     valid: np.ndarray | None = None
     predict: np.ndarray | None = None
     history: tuple[dict[str, Any], ...] = ()
+    segments: np.ndarray | None = None
+    # set per instance in __post_init__: whether a trial holds two segments
+    _multi_segment: ClassVar[bool] = False
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""
@@ -118,8 +129,17 @@ class TimeSeries:
             raise ValueError(f"Channel names must be unique; duplicated: {duplicated}.")
         object.__setattr__(self, "channels", channels)
 
+        given_valid = self.valid
         for name in ("valid", "predict"):
             object.__setattr__(self, name, _check_mask(getattr(self, name), name, arr.shape))
+        multi = False
+        if self.segments is not None:
+            given = None if given_valid is None else np.asarray(given_valid)
+            segments, multi = _check_segments(self.segments, given, arr.shape)
+            if self.valid is None:
+                object.__setattr__(self, "valid", _check_mask(segments >= 0, "valid", arr.shape))
+            object.__setattr__(self, "segments", segments)
+        object.__setattr__(self, "_multi_segment", multi)
         history = tuple(self.history)
         if not all(isinstance(step, dict) for step in history):
             raise TypeError("history must be a sequence of dictionaries.")
@@ -136,8 +156,120 @@ class TimeSeries:
 
     @property
     def has_mask(self) -> bool:
-        """Whether the series has a ``valid`` or a ``predict`` mask."""
-        return self.valid is not None or self.predict is not None
+        """Whether the series has a ``valid`` or a ``predict`` mask, or a trial of two segments."""
+        return self.valid is not None or self.predict is not None or self._multi_segment
+
+    def effective_segments(self) -> np.ndarray:
+        """Return the segment of every sample, shape ``(n_trials, n_times)``, ``-1`` where invalid.
+
+        This is :attr:`segments` when set; otherwise every run of valid samples is a segment,
+        numbered from 0 in order of trial, then time.
+        """
+        if self.segments is not None:
+            return self.segments
+        valid: np.ndarray = np.ones((self.n_trials, self.n_times), dtype=bool)
+        if self.valid is not None:
+            valid = np.asarray(self.valid)
+        return _number_runs(valid, valid)
+
+    @classmethod
+    def concatenate(
+        cls,
+        parts: Sequence[TimeSeries],
+        *,
+        sources: Sequence[Mapping[str, Any]] | None = None,
+    ) -> TimeSeries:
+        """Join continuous records one after the other into one record of several segments.
+
+        Parameters
+        ----------
+        parts : sequence of TimeSeries
+            Continuous records with the same ``sfreq`` and the same channels in the same order
+            (name, type, node kind, region and hemisphere must agree; positions and atlases may
+            differ, the first part's are kept).
+        sources : sequence of mapping, optional
+            One entry per part, merged into that part's entry of the history (for example the
+            recording's entities).
+
+        Returns
+        -------
+        TimeSeries
+            The samples of the parts in order, without padding between them, and ``tmin = 0``.
+            The segments of each part (:meth:`effective_segments`) are renumbered after those of
+            the parts before it, so no segment reaches from one part into the next. A
+            ``predict`` mask of any part is kept (all ``True`` for parts without one). The
+            history is one entry, ``{"step": "concatenate", "parts": [...]}``, with ``start``,
+            ``stop``, ``n_valid``, ``valid_seconds`` and the part's own ``history`` per part.
+
+        Raises
+        ------
+        ValueError
+            For no part, an epoched part, different sampling rates or different channels.
+        """
+        parts = list(parts)
+        if not parts:
+            raise ValueError("concatenate needs at least one part.")
+        if sources is not None and len(sources) != len(parts):
+            raise ValueError(f"Got {len(sources)} sources for {len(parts)} parts.")
+        first = parts[0]
+        for i, part in enumerate(parts):
+            if part.segmentation != "continuous":
+                raise ValueError(f"concatenate needs continuous parts; part {i} is epoched.")
+            if part.sfreq != first.sfreq:
+                raise ValueError(
+                    f"Part {i} has sfreq {part.sfreq:g} Hz, part 0 has {first.sfreq:g} Hz; "
+                    "resample before concatenating."
+                )
+            if part.n_channels != first.n_channels:
+                raise ValueError(
+                    f"Part {i} has {part.n_channels} channels, part 0 has {first.n_channels}."
+                )
+            for k, (a, b) in enumerate(zip(first.channels, part.channels, strict=True)):
+                for attr in ("name", "type", "node_kind", "region", "hemisphere"):
+                    if getattr(a, attr) != getattr(b, attr):
+                        raise ValueError(
+                            f"Part {i}, channel {k}: {attr} {getattr(b, attr)!r} differs from "
+                            f"{getattr(a, attr)!r} in part 0."
+                        )
+        pieces = []
+        offset = 0
+        entries = []
+        start = 0
+        for i, part in enumerate(parts):
+            seg = part.effective_segments()
+            local = _number_runs(seg >= 0, seg)
+            pieces.append(np.where(local >= 0, local + offset, -1))
+            offset += int(local.max()) + 1 if (local >= 0).any() else 0
+            n_valid = int((seg >= 0).sum())
+            entry: dict[str, Any] = {
+                "start": start,
+                "stop": start + part.n_times,
+                "n_valid": n_valid,
+                "valid_seconds": n_valid / part.sfreq,
+                "history": list(part.history),
+            }
+            entry.update(dict(sources[i]) if sources is not None else {})
+            entries.append(entry)
+            start += part.n_times
+        predict = None
+        if any(p.predict is not None for p in parts):
+            predict = np.concatenate(
+                [
+                    np.ones((1, p.n_times), bool) if p.predict is None else np.asarray(p.predict)
+                    for p in parts
+                ],
+                axis=1,
+            )
+        return cls(
+            data=np.concatenate([np.asarray(p.data) for p in parts], axis=2),
+            sfreq=first.sfreq,
+            channels=first.channels,
+            segmentation="continuous",
+            tmin=0.0,
+            predict=predict,
+            history=({"step": "concatenate", "parts": entries},),
+            segments=np.concatenate(pieces, axis=1),
+        )
 
     def mask_summary(self) -> dict[str, int]:
         """Return the number of samples, valid samples and samples to predict, for provenance.
@@ -237,10 +369,11 @@ class TimeSeries:
         """Cut epochs around events of a continuous record.
 
         Every event is rounded to the nearest sample; its epoch runs from ``tmin`` to ``tmax``
-        seconds around it, both ends included. An epoch that would reach beyond the record or that
-        contains an invalid sample is dropped. The events that were kept and the ones that were
-        dropped (with the reason) are recorded as the last entry of ``history`` of the result,
-        and from there in the provenance of every result computed on it.
+        seconds around it, both ends included. An epoch that would reach beyond the record, that
+        contains an invalid sample or that spans two :attr:`segments` is dropped. The events that
+        were kept and the ones that were dropped (with the reason) are recorded as the last entry
+        of ``history`` of the result, and from there in the provenance of every result computed
+        on it.
 
         Parameters
         ----------
@@ -267,21 +400,26 @@ class TimeSeries:
         times = _event_times(events)
         onsets = np.rint((times - self.tmin) * self.sfreq).astype(int)
         valid = np.ones(self.n_times, dtype=bool) if self.valid is None else self.valid[0]
+        seg = None if self.segments is None else self.segments[0]
         kept: list[int] = []
         dropped_edge: list[float] = []
         dropped_invalid: list[float] = []
+        dropped_segment: list[float] = []
         for k, onset in enumerate(onsets):
             start, stop = onset + first, onset + last + 1
             if start < 0 or stop > self.n_times:
                 dropped_edge.append(float(times[k]))
             elif not valid[start:stop].all():
                 dropped_invalid.append(float(times[k]))
+            elif seg is not None and seg[start] != seg[stop - 1]:
+                dropped_segment.append(float(times[k]))
             else:
                 kept.append(k)
         if not kept:
             raise ValueError(
-                f"No event is left: {len(dropped_edge)} epoch(s) cross the edges of the record "
-                f"and {len(dropped_invalid)} contain invalid samples."
+                f"No event is left: {len(dropped_edge)} epoch(s) cross the edges of the record, "
+                f"{len(dropped_invalid)} contain invalid samples and {len(dropped_segment)} "
+                "span two segments."
             )
         step = {
             "step": "lock",
@@ -291,6 +429,8 @@ class TimeSeries:
             "dropped_edge": dropped_edge,
             "dropped_invalid": dropped_invalid,
         }
+        if seg is not None:
+            step["dropped_segment"] = dropped_segment
         return self._epochs(onsets[kept], first, last, step)
 
     def control_locks(
@@ -351,6 +491,10 @@ class TimeSeries:
         inside = (starts >= 0) & (onsets + last < self.n_times)
         ok = np.zeros(self.n_times, dtype=bool)
         ok[inside] = windows[starts[inside]]
+        if self.segments is not None:
+            # a segment is one contiguous run, so equal ids at both ends keep the window in one
+            seg = self.segments[0]
+            ok[inside] &= seg[starts[inside]] == seg[starts[inside] + length - 1]
         candidates = np.flatnonzero(mask & ok)
         if candidates.size < n:
             raise ValueError(
@@ -539,6 +683,51 @@ def _check_mask(mask: Any, name: str, shape: tuple[int, ...]) -> np.ndarray | No
     out = arr.copy()
     out.flags.writeable = False
     return out
+
+
+def _number_runs(valid: np.ndarray, labels: np.ndarray) -> np.ndarray:
+    """Give the runs of equal ``labels`` inside ``valid`` ids from 0, trial first, then time."""
+    valid = np.asarray(valid, dtype=bool)
+    labels = np.asarray(labels)
+    new_run = valid.copy()
+    new_run[:, 1:] &= ~(valid[:, :-1] & (labels[:, 1:] == labels[:, :-1]))
+    ids = np.cumsum(new_run.reshape(-1)).reshape(valid.shape) - 1
+    return np.where(valid, ids, -1).astype(np.int64)
+
+
+def _check_segments(
+    segments: Any, valid: np.ndarray | None, shape: tuple[int, ...]
+) -> tuple[np.ndarray, bool]:
+    """Validate ``segments``; return a read-only int64 copy and whether a trial holds two."""
+    arr = np.asarray(segments)
+    if arr.dtype.kind not in "iu":
+        raise TypeError(f"segments must be an integer array, got dtype {arr.dtype}.")
+    expected = (shape[0], shape[2])
+    if arr.shape != expected:
+        raise ValueError(
+            f"segments must have shape (n_trials, n_times) = {expected}, got {arr.shape}."
+        )
+    arr = arr.astype(np.int64)
+    if (arr < -1).any():
+        raise ValueError("segments must be >= -1 (-1 marks an invalid sample).")
+    full_valid = np.ones(expected, dtype=bool) if valid is None else np.asarray(valid)
+    if valid is not None and not np.array_equal(arr == -1, ~full_valid):
+        raise ValueError(
+            "segments and valid disagree: segments must be -1 exactly where valid is False."
+        )
+    inside = arr >= 0
+    starts = inside.copy()
+    starts[:, 1:] &= ~(inside[:, :-1] & (arr[:, 1:] == arr[:, :-1]))
+    unique, counts = np.unique(arr[starts], return_counts=True)
+    if (counts > 1).any():
+        bad = int(unique[np.flatnonzero(counts > 1)[0]])
+        raise ValueError(
+            f"segment id {bad} is not one contiguous run: it appears in several runs or trials."
+        )
+    multi = bool((starts.sum(axis=1) > 1).any())
+    out = arr.copy()
+    out.flags.writeable = False
+    return out, multi
 
 
 def _one_trial(mask: Any) -> Any:

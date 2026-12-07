@@ -6,8 +6,11 @@ import json
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
+from dirconn import ChannelMeta, TimeSeries, write_roi_bids
+from dirconn.workflows.config import ExcludeEntry
 from dirconn.workflows.inputs import (
     InputDiscoveryError,
     InputUnit,
@@ -177,3 +180,81 @@ def test_excluded_dataset_is_skipped(bids_tiny_copy: Path) -> None:
     assert derivatives_root(bids_tiny_copy, exclude=exclude) == deriv / "dirconn-roi"
     units = _roi(bids_tiny_copy, exclude=exclude)
     assert {u.root for u in units} == {deriv / "dirconn-roi"}
+
+
+def _write_roi(root: Path, **entities: str) -> None:
+    ts = TimeSeries.from_array(
+        np.random.default_rng(0).standard_normal((2, 500)),
+        100.0,
+        channels=[ChannelMeta("a", node_kind="cortical"), ChannelMeta("b", node_kind="direct")],
+    )
+    write_roi_bids(ts, root / "derivatives" / "roi", description="DK", **entities)  # type: ignore[arg-type]
+
+
+def test_acq_is_an_entity_of_the_unit(tmp_path: Path) -> None:
+    for acq in ("MedOff", "MedOn"):
+        _write_roi(tmp_path, subject="01", task="rest", acquisition=acq)
+    units = _roi(tmp_path)
+    assert [u.label() for u in units] == [
+        "sub-01_task-rest_acq-MedOff",
+        "sub-01_task-rest_acq-MedOn",
+    ]
+    assert list(units[0].entities()) == ["sub", "task", "acq"]
+
+
+def test_filter_file_selects_an_acquisition(tmp_path: Path) -> None:
+    for acq in ("MedOff", "MedOn"):
+        _write_roi(tmp_path, subject="01", task="rest", acquisition=acq)
+    f = tmp_path / "filter.json"
+    f.write_text('{"acquisition": ["acq-MedOn"]}', encoding="utf-8")
+    units = _roi(tmp_path, filter_file=f)
+    assert [u.acquisition for u in units] == ["MedOn"]
+
+
+def test_acq_and_run_order_in_the_label(tmp_path: Path) -> None:
+    _write_roi(tmp_path, subject="01", task="rest", acquisition="MedOn", run="2")
+    assert [u.label() for u in _roi(tmp_path)] == ["sub-01_task-rest_acq-MedOn_run-2"]
+
+
+def test_exclude_removes_exactly_one_recording(tmp_path: Path) -> None:
+    for acq in ("MedOff", "MedOn"):
+        _write_roi(tmp_path, subject="01", task="rest", acquisition=acq)
+    entry = ExcludeEntry(sub="sub-01", task="rest", acq="MedOn", reason="no ROI")
+    units = _roi(tmp_path, excluded_recordings=[entry])
+    assert [u.acquisition for u in units] == ["MedOff"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ExcludeEntry(sub="01", task="rest", reason="x"),  # acq missing: matches none
+        ExcludeEntry(sub="01", task="rest", acq="MedXX", reason="x"),  # typo: matches none
+    ],
+)
+def test_exclude_entry_must_match_one_recording(tmp_path: Path, entry: ExcludeEntry) -> None:
+    for acq in ("MedOff", "MedOn"):
+        _write_roi(tmp_path, subject="01", task="rest", acquisition=acq)
+    with pytest.raises(InputDiscoveryError, match="matches 0 recordings"):
+        _roi(tmp_path, excluded_recordings=[entry])
+
+
+def test_exclude_is_matched_before_the_filters(tmp_path: Path) -> None:
+    _write_roi(tmp_path, subject="01", task="rest", acquisition="MedOn")
+    _write_roi(tmp_path, subject="02", task="rest", acquisition="MedOn")
+    entry = ExcludeEntry(sub="01", task="rest", acq="MedOn", reason="x")
+    units = _roi(tmp_path, participant_labels=["02"], excluded_recordings=[entry])
+    assert [u.subject for u in units] == ["02"]
+
+
+def test_exclude_entry_label_and_prefixes() -> None:
+    entry = ExcludeEntry(
+        sub="sub-01", ses="ses-1", task="task-rest", acq="acq-MedOn", run="run-2", reason="x"
+    )
+    assert (entry.sub, entry.ses, entry.task, entry.acq, entry.run) == (
+        "01",
+        "1",
+        "rest",
+        "MedOn",
+        "2",
+    )
+    assert entry.label() == "sub-01_ses-1_task-rest_acq-MedOn_run-2"

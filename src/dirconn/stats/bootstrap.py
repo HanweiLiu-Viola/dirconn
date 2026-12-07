@@ -22,7 +22,7 @@ from dirconn.data.exceptions import DirconnWarning
 from dirconn.data.provenance import AssumptionCheck, AssumptionChecklist
 from dirconn.data.result import Connectivity
 from dirconn.data.rng import RNGController, _as_count
-from dirconn.data.timeseries import TimeSeries
+from dirconn.data.timeseries import TimeSeries, _number_runs
 from dirconn.methods.base import Estimator
 from dirconn.stats._resampling import (
     Reduction,
@@ -127,7 +127,9 @@ def bootstrap(
         Continuous data need ``block_size``: the record is cut into non-overlapping blocks that
         are resampled and stored as *separate trials*, so no model is fitted across a seam. The
         observed result is still computed on the unbroken record, which uses a few more
-        regression rows than a resample does.
+        regression rows than a resample does. :attr:`~dirconn.TimeSeries.segments` travel with
+        the units (renumbered in every resample), so a block or trial that holds two segments
+        never gives a regression row that spans both.
     n_boot : int
         Number of resamples.
     seed : int
@@ -163,7 +165,7 @@ def bootstrap(
         raise ValueError(f"ci must lie strictly between 0 and 1, got {ci}.") from None
     reducer = make_reducer(reduce)
 
-    units, valid, predict, resampling = _units(data, block_size)
+    units, valid, predict, segments, resampling = _units(data, block_size)
     n_units = units.shape[0]
     units_check = _units_check(resampling)
 
@@ -185,6 +187,10 @@ def bootstrap(
             data.tmin,
             valid=None if valid is None else valid[index],
             predict=None if predict is None else predict[index],
+            # a unit drawn twice must not share its segment ids with its copy
+            segments=None
+            if segments is None
+            else _number_runs(segments[index] >= 0, segments[index]),
         )
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
@@ -237,8 +243,8 @@ def bootstrap(
 
 def _units(
     data: TimeSeries, block_size: int | None
-) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, dict[str, Any]]:
-    """Return the resampling units ``(n_units, n_channels, n_times)`` and their masks."""
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None, dict[str, Any]]:
+    """Return the resampling units ``(n_units, n_channels, n_times)``, masks and segments."""
     if data.segmentation == "epoched":
         if block_size is not None:
             raise ValueError(
@@ -246,7 +252,8 @@ def _units(
             )
         if data.n_trials < 2:
             raise ValueError("Bootstrapping by trial needs at least 2 trials.")
-        return data.data, data.valid, data.predict, {"unit": "trial", "n_units": data.n_trials}
+        info = {"unit": "trial", "n_units": data.n_trials}
+        return data.data, data.valid, data.predict, data.segments, info
     if block_size is None:
         raise ValueError(
             "Continuous data need block_size (in samples): the record is resampled in blocks."
@@ -268,6 +275,7 @@ def _units(
         blocks,
         cut(data.valid),
         cut(data.predict),
+        cut(data.segments),
         {
             "unit": "block",
             "n_units": n_blocks,

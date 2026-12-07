@@ -248,3 +248,36 @@ class TestCoverage:
             hits += int(inside[ok].sum())
             total += int(ok.sum())
         assert 0.82 < hits / total < 0.92
+
+
+@dataclass(frozen=True)
+class _MaskSpy(Estimator):
+    """Accepts masks and records every dataset it is fitted on."""
+
+    info = MethodInfo(name="maskspy", backend="test stub", directed=False, supports_mask=True)
+    seen: list = field(default_factory=list, init=False, compare=False)
+
+    def _fit(self, data: TimeSeries) -> Connectivity:
+        self.seen.append(data)
+        values = np.ones((data.n_channels, data.n_channels))
+        np.fill_diagonal(values, np.nan)
+        return Connectivity.from_array(values, source=data.names, provenance=self._provenance(data))
+
+
+def test_block_bootstrap_keeps_the_seam_between_concatenated_records():
+    rng = np.random.default_rng(0)
+    a = TimeSeries.from_array(rng.standard_normal((2, 1000)), 100.0)
+    b = TimeSeries.from_array(rng.standard_normal((2, 800)), 100.0)
+    joined = TimeSeries.concatenate([a, b])
+    spy = _MaskSpy()
+    bootstrap(spy, joined, n_boot=5, seed=0, block_size=300)
+    seam_block = joined.data[0][:, 900:1200]
+    found = 0
+    for resample in spy.seen[1:]:
+        assert resample.segments is not None
+        for trial in range(resample.n_trials):
+            if np.array_equal(resample.data[trial], seam_block):
+                found += 1
+                seg = resample.segments[trial]
+                assert seg[99] != seg[100]  # sample 1000 starts the second record
+    assert found > 0

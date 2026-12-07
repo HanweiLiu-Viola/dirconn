@@ -114,11 +114,15 @@ def limitations_table(generators: Sequence[SurrogateGenerator] | None = None) ->
     return "\n".join(rows)
 
 
-def _valid_runs(valid: np.ndarray) -> list[tuple[int, int]]:
-    """Return the ``(start, stop)`` of every contiguous run of True in a 1-D mask."""
-    padded = np.concatenate([[False], valid, [False]]).astype(np.int8)
-    edges = np.flatnonzero(np.diff(padded))
-    return [(int(lo), int(hi)) for lo, hi in zip(edges[::2], edges[1::2], strict=True)]
+def _segment_runs(segments: np.ndarray) -> list[tuple[int, int]]:
+    """Return the ``(start, stop)`` of every segment of a trial (runs of one id ``>= 0``)."""
+    inside = segments >= 0
+    first = inside.copy()
+    first[1:] &= ~(inside[:-1] & (segments[1:] == segments[:-1]))
+    last = inside.copy()
+    last[:-1] &= ~(inside[1:] & (segments[1:] == segments[:-1]))
+    pairs = zip(np.flatnonzero(first), np.flatnonzero(last), strict=True)
+    return [(int(lo), int(hi) + 1) for lo, hi in pairs]
 
 
 def _shuffle_units(values: np.ndarray, rng: np.random.Generator) -> np.ndarray:
@@ -304,6 +308,11 @@ class TrialShuffle(SurrogateGenerator):
             )
         if not data.has_mask:
             return _with_data(data, _shuffle_units(data.data, rng))
+        if data.segments is not None:
+            raise ValueError(
+                "TrialShuffle combines channels of different trials and does not carry "
+                "TimeSeries.segments; pass trials without segments."
+            )
         values = np.empty_like(data.data)
         valid = np.ones((data.n_trials, data.n_times), dtype=bool)
         predict = np.ones((data.n_trials, data.n_times), dtype=bool)
@@ -423,12 +432,15 @@ class BlockShuffle(SurrogateGenerator):
         """Return the blocks of ``data`` as the trials of an epoched series.
 
         Every trial is cut into non-overlapping blocks of ``block_size`` samples, starting at the
-        beginning of each contiguous run of valid samples (a trial without a ``valid`` mask is one
-        run); samples after the last whole block of a run are dropped. A block therefore never
-        contains an invalid sample, and the kept blocks carry no ``valid`` mask. ``predict`` is
-        sliced into the kept blocks and carried. The history of ``data`` is kept and gets a
-        ``block_shuffle_blocks`` entry with ``n_blocks_total`` (the blocks the record would give
-        without any mask) and ``n_blocks_kept``.
+        beginning of each segment (:meth:`~dirconn.TimeSeries.effective_segments`: the contiguous
+        runs of valid samples, or the :attr:`~dirconn.TimeSeries.segments` of concatenated
+        records; a trial without a mask is one segment); samples after the last whole block of a
+        segment are dropped, and a segment shorter than a block gives none. A block therefore
+        never contains an invalid sample or spans two segments, and the kept blocks carry no
+        ``valid`` mask. ``predict`` is sliced into the kept blocks and carried. The history of
+        ``data`` is kept and gets a ``block_shuffle_blocks`` entry with ``n_blocks_total`` (the
+        blocks the record would give without any mask), ``n_blocks_kept``, ``n_segments`` and
+        ``n_segments_without_block``.
 
         Raises
         ------
@@ -454,14 +466,15 @@ class BlockShuffle(SurrogateGenerator):
             )
             n_kept = total
             predict = None
+            n_segments, n_without = data.n_trials, 0
         else:
             starts: list[tuple[int, int]] = []
+            segments = data.effective_segments()
+            n_segments = n_without = 0
             for trial in range(data.n_trials):
-                if data.valid is None:
-                    runs = [(0, data.n_times)]
-                else:
-                    runs = _valid_runs(np.asarray(data.valid[trial], dtype=bool))
-                for lo, hi in runs:
+                for lo, hi in _segment_runs(segments[trial]):
+                    n_segments += 1
+                    n_without += (hi - lo) < size
                     starts.extend((trial, lo + k * size) for k in range((hi - lo) // size))
             n_kept = len(starts)
             if n_kept < 2:
@@ -473,7 +486,13 @@ class BlockShuffle(SurrogateGenerator):
             predict = None
             if data.predict is not None:
                 predict = np.stack([np.asarray(data.predict[t, s : s + size]) for t, s in starts])
-        step = {"step": "block_shuffle_blocks", "n_blocks_total": total, "n_blocks_kept": n_kept}
+        step = {
+            "step": "block_shuffle_blocks",
+            "n_blocks_total": total,
+            "n_blocks_kept": n_kept,
+            "n_segments": n_segments,
+            "n_segments_without_block": int(n_without),
+        }
         out = TimeSeries(blocks, data.sfreq, data.channels, "epoched", 0.0, predict=predict)
         return replace(out, history=(*data.history, step))
 

@@ -1,4 +1,4 @@
-"""Minimal preparation of a participant record: mask padding, resampling, z-score, event lock.
+"""Preparation of a participant record: mask padding, cleaning, resampling, z-score, event lock.
 
 Every step is a pure function: it returns a new :class:`~dirconn.data.timeseries.TimeSeries` with
 one entry appended to ``history`` and never touches its input, the disk or any global state.
@@ -18,7 +18,21 @@ from scipy import ndimage, signal
 from dirconn.data.timeseries import TimeSeries
 from dirconn.workflows.config import LockConfig, PrepareConfig
 
-__all__ = ["lock_events", "pad_invalid", "prepare", "resample", "zscore"]
+__all__ = [
+    "NoValidSamplesError",
+    "crop_to_valid",
+    "drop_short_runs",
+    "lock_events",
+    "pad_invalid",
+    "prepare",
+    "reject_robust_z",
+    "resample",
+    "zscore",
+]
+
+
+class NoValidSamplesError(ValueError):
+    """A record has no valid sample left after its preparation."""
 
 
 def _with_step(ts: TimeSeries, step: dict[str, Any], **changes: Any) -> TimeSeries:
@@ -55,6 +69,148 @@ def pad_invalid(ts: TimeSeries, seconds: float) -> TimeSeries:
         "invalid_after": int(invalid.sum()),
     }
     return _with_step(ts, step, valid=~invalid)
+
+
+def _valid_of(ts: TimeSeries) -> np.ndarray:
+    if ts.valid is None:
+        return np.ones((ts.n_trials, ts.n_times), dtype=bool)
+    return np.asarray(ts.valid, dtype=bool)
+
+
+def _require_continuous(ts: TimeSeries, step: str) -> None:
+    if ts.segmentation != "continuous":
+        raise ValueError(f"{step} works on continuous data only; these are epoched.")
+
+
+def reject_robust_z(ts: TimeSeries, threshold: float, pad_seconds: float) -> TimeSeries:
+    """Mask the samples where any channel is an outlier by a robust z-score, with padding.
+
+    Parameters
+    ----------
+    ts : TimeSeries
+        A continuous record.
+    threshold : float
+        A valid sample is a hit when, in any channel, ``|x - median| / (1.4826 * MAD)`` exceeds
+        it; median and MAD are taken per channel over the valid samples.
+    pad_seconds : float
+        ``int(pad_seconds * sfreq)`` samples on both sides of every hit are masked too.
+
+    Returns
+    -------
+    TimeSeries
+        The record with the hits and their padding marked invalid. The history entry records
+        ``threshold``, ``pad_samples``, ``n_hits`` and ``n_rejected`` (valid samples masked).
+
+    Raises
+    ------
+    ValueError
+        For epoched data.
+    NoValidSamplesError
+        If the record has no valid sample to take the median from.
+    """
+    _require_continuous(ts, "reject_robust_z")
+    x = np.asarray(ts.data[0])
+    valid = _valid_of(ts)[0]
+    if not valid.any():
+        raise NoValidSamplesError("reject_robust_z: the record has no valid sample.")
+    v = x[:, valid]
+    med = np.median(v, axis=1, keepdims=True)
+    mad = 1.4826 * np.median(np.abs(v - med), axis=1, keepdims=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        hit = (np.abs(x - med) / mad > threshold).any(axis=0) & valid
+    pad = int(pad_seconds * ts.sfreq)
+    n = x.shape[1]
+    idx = np.flatnonzero(hit)
+    edges = np.zeros(n + 1, dtype=np.int64)
+    np.add.at(edges, np.maximum(idx - pad, 0), 1)
+    np.add.at(edges, np.minimum(idx + pad + 1, n), -1)
+    spikes = np.cumsum(edges[:n]) > 0
+    step = {
+        "step": "reject_robust_z",
+        "threshold": float(threshold),
+        "pad_samples": pad,
+        "n_hits": int(idx.size),
+        "n_rejected": int((valid & spikes).sum()),
+    }
+    return _with_step(ts, step, valid=(valid & ~spikes)[None, :])
+
+
+def drop_short_runs(ts: TimeSeries, min_seconds: float) -> TimeSeries:
+    """Mask every run of valid samples shorter than ``min_seconds``.
+
+    Parameters
+    ----------
+    ts : TimeSeries
+        The record.
+    min_seconds : float
+        A run from ``start`` to ``stop`` (exclusive) is kept when
+        ``stop - start >= min_seconds * sfreq``.
+
+    Returns
+    -------
+    TimeSeries
+        The record with the short runs marked invalid; the history entry records
+        ``n_runs_dropped`` and ``n_samples_dropped``.
+    """
+    valid = _valid_of(ts)
+    out = np.zeros_like(valid)
+    dropped = 0
+    for trial in range(valid.shape[0]):
+        d = np.diff(np.concatenate([[0], valid[trial].astype(np.int8), [0]]))
+        for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True):
+            if b - a >= min_seconds * ts.sfreq:
+                out[trial, a:b] = True
+            else:
+                dropped += 1
+    step = {
+        "step": "drop_short_runs",
+        "min_seconds": float(min_seconds),
+        "n_runs_dropped": dropped,
+        "n_samples_dropped": int(valid.sum() - out.sum()),
+    }
+    return _with_step(ts, step, valid=out)
+
+
+def crop_to_valid(ts: TimeSeries) -> TimeSeries:
+    """Cut a continuous record to the span from its first to its last valid sample.
+
+    Parameters
+    ----------
+    ts : TimeSeries
+        A continuous record.
+
+    Returns
+    -------
+    TimeSeries
+        The samples ``[start, stop)``, with ``tmin`` moved later by ``start / sfreq``; the
+        history entry records ``start`` and ``stop``.
+
+    Raises
+    ------
+    ValueError
+        For epoched data.
+    NoValidSamplesError
+        If no sample is valid.
+    """
+    _require_continuous(ts, "crop_to_valid")
+    valid = _valid_of(ts)[0]
+    idx = np.flatnonzero(valid)
+    if idx.size == 0:
+        raise NoValidSamplesError(
+            "The record has no valid sample left after cleaning (annotation selection, spike "
+            "rejection and short-run removal); there is nothing to analyse."
+        )
+    start, stop = int(idx[0]), int(idx[-1]) + 1
+    keep = slice(start, stop)
+    changes: dict[str, Any] = {
+        "data": np.asarray(ts.data)[:, :, keep],
+        "tmin": ts.tmin + start / ts.sfreq,
+    }
+    if ts.valid is not None:
+        changes["valid"] = np.asarray(ts.valid)[:, keep]
+    if ts.predict is not None:
+        changes["predict"] = np.asarray(ts.predict)[:, keep]
+    return _with_step(ts, {"step": "crop_to_valid", "start": start, "stop": stop}, **changes)
 
 
 def _resample_mask(
@@ -170,7 +326,7 @@ def zscore(ts: TimeSeries) -> TimeSeries:
     Returns
     -------
     TimeSeries
-        Linearly rescaled data (invalid samples are transformed too).
+        Linearly rescaled data; invalid samples are set to 0.
 
     Raises
     ------
@@ -183,11 +339,18 @@ def zscore(ts: TimeSeries) -> TimeSeries:
         keep = np.asarray(ts.valid, dtype=bool)
     mean = np.zeros(data.shape[1])
     std = np.zeros(data.shape[1])
-    for c in range(data.shape[1]):
-        values = data[:, c, :][keep]
+    if data.shape[0] == 1:
+        # one record: the expression of the hand-written ds004998 analysis, to the last bit
+        values = data[0][:, keep[0]]
         if values.size:
-            mean[c] = values.mean()
-            std[c] = values.std()
+            mean = values.mean(axis=1)
+            std = values.std(axis=1)
+    else:
+        for c in range(data.shape[1]):
+            values = data[:, c, :][keep]
+            if values.size:
+                mean[c] = values.mean()
+                std[c] = values.std()
     flat = np.flatnonzero(~(std > 0))
     if flat.size:
         raise ValueError(
@@ -195,7 +358,9 @@ def zscore(ts: TimeSeries) -> TimeSeries:
             "samples."
         )
     out = (data - mean[None, :, None]) / std[None, :, None]
-    return _with_step(ts, {"step": "zscore", "scope": "per_channel_valid_samples"}, data=out)
+    if ts.valid is not None:
+        out = np.where(keep[:, None, :], out, 0.0)
+    return _with_step(ts, {"step": "zscore", "scope": "recording"}, data=out)
 
 
 def lock_events(ts: TimeSeries, events_tsv: Path | None, cfg: LockConfig) -> TimeSeries:
@@ -240,7 +405,9 @@ def prepare(ts: TimeSeries, cfg: PrepareConfig, *, events_tsv: Path | None) -> T
         The record as read.
     cfg : PrepareConfig
         Bad-segment handling, then resampling, z-score and event lock. In ``"mask"`` mode the
-        order is pad, resample, z-score, lock; resampling cuts the edge transients instead
+        order is pad, cleaning (when ``cfg.cleans``: robust-z spike rejection, short-run removal,
+        crop to the valid span; continuous data only), resample, z-score, lock; resampling cuts
+        the edge transients instead
         of masking them, so a record without bad segments carries no mask. In
         ``"ignore"`` mode it is resample, then the mask is dropped (the data at invalid samples
         stays as it is), then z-score and lock; ``n_invalid`` in the history entry is counted
@@ -257,6 +424,15 @@ def prepare(ts: TimeSeries, cfg: PrepareConfig, *, events_tsv: Path | None) -> T
     ignore = cfg.bad_segments == "ignore"
     if not ignore and cfg.pad_bad_seconds > 0:
         ts = pad_invalid(ts, cfg.pad_bad_seconds)
+    if cfg.cleans:
+        _require_continuous(
+            ts, "Cleaning (prepare.keep_annotations, reject_robust_z, min_valid_run_seconds)"
+        )
+        if cfg.reject_robust_z is not None:
+            ts = reject_robust_z(ts, cfg.reject_robust_z, cfg.reject_pad_seconds)
+        if cfg.min_valid_run_seconds > 0:
+            ts = drop_short_runs(ts, cfg.min_valid_run_seconds)
+        ts = crop_to_valid(ts)
     if cfg.resample_hz is not None:
         ts = resample(ts, cfg.resample_hz)
     if ignore and ts.valid is not None:

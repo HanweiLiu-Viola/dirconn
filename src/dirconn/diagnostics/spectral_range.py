@@ -92,11 +92,17 @@ _MIN_NPERSEG = 64
 """Shortest Welch segment the default ``nperseg`` uses."""
 
 
-def _valid_runs(valid: np.ndarray) -> list[tuple[int, int]]:
-    """Return ``(start, stop)`` of the maximal runs of True in a 1-D mask."""
-    padded = np.concatenate(([False], valid, [False])).astype(np.int8)
-    edges = np.flatnonzero(np.diff(padded))
-    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+def _segment_runs(segments: np.ndarray) -> list[tuple[int, int]]:
+    """Return ``(start, stop)`` of every segment of a trial (runs of one id ``>= 0``)."""
+    inside = segments >= 0
+    start = inside.copy()
+    start[1:] &= ~(inside[:-1] & (segments[1:] == segments[:-1]))
+    stop = inside.copy()
+    stop[:-1] &= ~(inside[1:] & (segments[1:] == segments[:-1]))
+    return [
+        (int(a), int(b) + 1)
+        for a, b in zip(np.flatnonzero(start), np.flatnonzero(stop), strict=True)
+    ]
 
 
 def spectral_dynamic_range(
@@ -107,7 +113,8 @@ def spectral_dynamic_range(
 ) -> SpectralRange:
     """Compare the Welch power of the bands per channel.
 
-    Every trial is cut into its maximal runs of valid samples (the whole trial without a mask) and
+    Every trial is cut into its segments (:meth:`~dirconn.TimeSeries.effective_segments`: the
+    maximal runs of valid samples, the whole trial without a mask) and
     Welch's method is applied to each run of at least ``nperseg`` samples; the spectra are
     averaged over runs and trials, weighted by run length. Shorter runs are skipped.
 
@@ -133,8 +140,8 @@ def spectral_dynamic_range(
     """
     data = np.asarray(ts.data, dtype=float)
     n_trials, n_channels, n_times = data.shape
-    valid = ts.valid if ts.valid is not None else np.ones((n_trials, n_times), dtype=bool)
-    runs = [_valid_runs(np.asarray(valid[trial], dtype=bool)) for trial in range(n_trials)]
+    segments = ts.effective_segments()
+    runs = [_segment_runs(segments[trial]) for trial in range(n_trials)]
     if nperseg is None:
         longest = max((stop - start for trial in runs for start, stop in trial), default=0)
         nperseg = max(_MIN_NPERSEG, min(int(2 * ts.sfreq), longest))

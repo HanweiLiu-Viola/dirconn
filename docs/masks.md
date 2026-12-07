@@ -35,6 +35,36 @@ outside = GC(order=20).fit(TimeSeries.from_array(x, 1000.0, nan="mask", predict=
 The two fits use different numbers of rows, and Granger causality is biased upwards by about
 `p / N` for `N` rows; compare them only after matching or correcting for the sample size.
 
+## Segments: several records in one
+
+Two records joined end to end, say two runs of the same condition, must not be modelled as one
+signal: a VAR lag window that starts in the first run and ends in the second describes a jump that
+never happened. {attr}`TimeSeries.segments <dirconn.TimeSeries.segments>` marks which samples belong
+together. It is an integer array of shape `(n_trials, n_times)` with four rules:
+
+1. a valid sample carries the id of its segment (`>= 0`) and an invalid sample `-1`, so
+   `segments == -1` exactly where `valid` is false (given alone, `segments` sets `valid`);
+2. a segment is a contiguous run of valid samples;
+3. an id appears in one run of one trial only (ids need not be consecutive);
+4. two segments in one trial count as a mask, so estimators without mask support refuse the data.
+
+{meth}`TimeSeries.concatenate <dirconn.TimeSeries.concatenate>` joins continuous records with the
+same sampling rate and channels and numbers the segments of every part after those of the parts
+before it, so a segment never reaches from one record into the next, even when their samples touch.
+No padding is inserted. Without `segments`, every run of valid samples is a segment
+({meth}`~dirconn.TimeSeries.effective_segments`), which is how masks worked before.
+
+```python
+joined = TimeSeries.concatenate([run1, run2], sources=[{"run": "1"}, {"run": "2"}])
+```
+
+The VAR methods use a row at time `t` only when `segments[t - p .. t]` are all equal, besides the
+`valid` and `predict` rules above. The residual whiteness check pairs two residuals only when no
+seam (a change of segment between two touching valid samples) lies between them; residuals of one
+record separated by invalid samples are still paired. Block shuffling cuts its blocks inside
+segments, epochs from {meth}`~dirconn.TimeSeries.lock` that span two segments are dropped, and
+{func}`~dirconn.methods.time_reversal.reverse_time` reverses the segments with the samples.
+
 ## Which methods accept masks
 
 The static VAR estimators ({class}`~dirconn.GC`, {class}`~dirconn.DTF`, {class}`~dirconn.PDC`,

@@ -91,12 +91,29 @@ Types are TOML types; a list of two numbers is written ``[4.0, 8.0]``.
      - ``"DK"``
      - The ``desc`` entity of the region-level files (the parcellation); ``"null"`` accepts any.
        Ignored at ``level = "sensor"``.
+   * - ``input.exclude``
+     - list of tables
+     - none
+     - Recordings left out of the run, one ``[[input.exclude]]`` table each, with the keys
+       ``sub`` (required), ``ses``, ``task``, ``acq``, ``run`` and ``reason`` (required). An entry
+       must name every entity of the recording (values with or without their prefix) and match
+       exactly one recording of the dataset at this level, data types and description; zero or
+       several matches stop the run with exit code 2. The match is made before
+       ``--participant-label`` and the other filters, so an entry stays valid when only some
+       participants are run. Each excluded recording and its reason are written to the run
+       provenance, and a non-empty list is part of the analysis hash.
 
 ``[prepare]``: preparation before estimation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The steps run in this order: padding of the bad segments, resampling, z-score, event lock. Each is
-recorded in the data history that every result carries in its provenance.
+The steps run in this order: padding of the bad segments, cleaning, resampling, z-score, event
+lock. Each is recorded in the data history that every result carries in its provenance.
+
+Cleaning runs when ``keep_annotations`` is set, ``reject_robust_z`` is not ``"null"`` or
+``min_valid_run_seconds`` is positive. It needs ``bad_segments = "mask"`` and a continuous record,
+and runs spike rejection, then short-run removal, then crops the record to the span from its first
+to its last valid sample. A record with no valid sample left fails its task with a message; the
+other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
 
 .. list-table::
    :header-rows: 1
@@ -140,6 +157,39 @@ recorded in the data history that every result carries in its provenance.
      - number >= 0
      - ``0.0``
      - Extra seconds masked on both sides of every bad segment (``"mask"`` mode only).
+   * - ``prepare.keep_annotations``
+     - list of strings
+     - ``[]``
+     - Description prefixes of the annotations whose samples are analysed, for example
+       ``["rest"]``; every other sample is masked. Empty keeps every sample. ``"mask"`` mode only,
+       at both levels (a region-level file keeps the annotations passed to ``write_roi_bids``).
+   * - ``prepare.bad_annotations``
+     - list of strings
+     - ``["BAD"]``
+     - Description prefixes of the annotations whose samples are masked (``"mask"`` mode only).
+       Matching is case-sensitive: ``bad_...`` is not matched unless listed. An annotation covers
+       the samples from ``floor((onset - first_time) * sfreq)`` to
+       ``ceil((onset - first_time + duration) * sfreq)``, so every sample it touches; this differs
+       from MNE's ``reject_by_annotation``, which rounds both ends.
+   * - ``prepare.reject_robust_z``
+     - number > 0 or ``"null"``
+     - ``"null"``
+     - Spike rejection: a valid sample where any channel lies more than this many robust standard
+       deviations (``1.4826 * MAD``) from its median over the valid samples is masked.
+       ``"null"`` turns it off.
+   * - ``prepare.reject_pad_seconds``
+     - number >= 0
+     - ``0.0``
+     - Seconds masked on both sides of every rejected sample (``int(seconds * sfreq)`` samples).
+   * - ``prepare.min_valid_run_seconds``
+     - number >= 0
+     - ``0.0``
+     - Valid runs shorter than this many seconds are masked; ``0`` keeps every run.
+   * - ``prepare.zscore_scope``
+     - ``"recording"``
+     - ``"recording"``
+     - The z-score uses the mean and standard deviation (``ddof = 0``) over all valid samples of
+       the recording; invalid samples are set to 0.
    * - ``prepare.lock.events``
      - list of strings
      - ``[]``
@@ -350,12 +400,24 @@ every key:
    datatypes = ["meg", "eeg", "ieeg"]     # BIDS data types to include
    node_kinds = ["cortical", "direct"]    # kinds of nodes to keep
    description = "DK"                     # parcellation (BIDS desc entity)
+   # Recordings to leave out, one table each; every entity of the recording and a reason:
+   # [[input.exclude]]
+   # sub = "01"
+   # task = "rest"
+   # acq = "MedOn"
+   # reason = "no STN contact"
 
    [prepare]
    resample_hz = 250.0                    # target sampling rate; every band edge must be < half of it
    zscore = true                          # standardise each channel
    bad_segments = "mask"                  # "mask" bad annotations out of the estimate, or "ignore"
    pad_bad_seconds = 0.0                  # extra seconds masked around each bad segment
+   keep_annotations = []                  # keep only samples under these annotation prefixes
+   bad_annotations = ["BAD"]              # mask samples under these prefixes (case-sensitive)
+   reject_robust_z = "null"               # mask samples beyond this robust z in any channel
+   reject_pad_seconds = 0.0               # seconds masked around each rejected sample
+   min_valid_run_seconds = 0.0            # mask valid runs shorter than this
+   zscore_scope = "recording"             # z-score over all valid samples of the recording
 
    [prepare.lock]
    events = []                            # event names to lock to; empty = continuous data

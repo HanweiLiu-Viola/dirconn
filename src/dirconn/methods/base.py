@@ -192,6 +192,7 @@ def residual_whiteness_check(
     order: int,
     *,
     rows: Any = None,
+    seams: Any = None,
     stacklevel: int = 3,
 ) -> AssumptionCheck:
     """Check that the residuals of a VAR fit are white, with a multivariate portmanteau test.
@@ -222,6 +223,11 @@ def residual_whiteness_check(
         of
         residuals that are ``s`` samples apart in the same trial, and ``N - n_trials s`` becomes
         the number of such pairs. The check is ``"not_checked"`` when some lag has no pair.
+    seams : ndarray of int, shape (n_trials, rows_per_trial), optional
+        With ``rows``: the seam count of every row (:func:`dirconn.methods.mvar.seam_blocks`
+        on the same grid). Two residuals are paired only when their counts are equal, so no
+        pair reaches across a seam between concatenated records; residuals of one record
+        separated by invalid samples are still paired.
     stacklevel : int
         Stack level passed to :func:`warnings.warn`.
 
@@ -255,9 +261,18 @@ def residual_whiteness_check(
             raise ValueError(
                 f"rows must be a (n_trials, rows_per_trial) mask with {n_obs} true entries."
             )
-        pairs = [int(used.sum())] + [
-            int(np.count_nonzero(used[:, lag:] & used[:, :-lag])) for lag in range(1, lags + 1)
+        same = None
+        if seams is not None:
+            same = np.asarray(seams)
+            if same.shape != used.shape:
+                raise ValueError(f"seams must have the shape of rows, {used.shape}.")
+        pair_masks = [
+            used[:, lag:]
+            & used[:, :-lag]
+            & (True if same is None else same[:, lag:] == same[:, :-lag])
+            for lag in range(1, lags + 1)
         ]
+        pairs = [int(used.sum())] + [int(np.count_nonzero(m)) for m in pair_masks]
         if used.shape[1] <= lags or min(pairs) == 0:
             return AssumptionCheck(
                 "residual_whiteness",
@@ -280,7 +295,10 @@ def residual_whiteness_check(
     statistic = 0.0
     largest = 0.0
     for lag in range(1, lags + 1):
-        cov = np.einsum("tra,trb->ab", blocks[:, lag:], blocks[:, :-lag]) / n_obs
+        later = blocks[:, lag:]
+        if rows is not None and seams is not None:
+            later = later * pair_masks[lag - 1][:, :, None]
+        cov = np.einsum("tra,trb->ab", later, blocks[:, :-lag]) / n_obs
         statistic += float(np.trace(cov.T @ cov0_inv @ cov @ cov0_inv)) / pairs[lag]
         # with gaps fewer pairs than rows enter cov; the correlation is per pair
         per_pair = 1.0 if rows is None else n_obs / pairs[lag]
@@ -599,7 +617,7 @@ def input_hash(data: TimeSeries) -> str:
     """Return the input hash recorded in a provenance: the data, and the masks if there are any.
 
     Without masks it is :func:`dirconn.data.provenance.array_hash` of the samples, as before masks
-    existed, so data that carry no masks keep their hash.
+    existed, so data that carry no masks keep their hash. Segments enter only when set.
     """
     if not data.has_mask:
         return array_hash(data.data)
@@ -609,6 +627,8 @@ def input_hash(data: TimeSeries) -> str:
         array_hash(full if data.valid is None else data.valid),
         array_hash(full if data.predict is None else data.predict),
     ]
+    if data.segments is not None:
+        parts.append(array_hash(data.segments))
     return array_hash(np.frombuffer("".join(parts).encode(), dtype=np.uint8))
 
 

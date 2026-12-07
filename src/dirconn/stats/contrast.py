@@ -232,6 +232,11 @@ def contrast_test(
         )
     n_defined = int(family.sum())
 
+    if data_a.segments is not None or data_b.segments is not None:
+        raise ValueError(
+            "contrast_test pools trials and does not carry TimeSeries.segments; pass data "
+            "without segments (one segment per run of valid samples)."
+        )
     pool = np.concatenate([data_a.data, data_b.data], axis=0)
     n_a = data_a.n_trials
     # the masks travel with the trials; a missing mask is all true

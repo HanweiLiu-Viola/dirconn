@@ -385,3 +385,14 @@ class TestGaps:
     def test_an_unknown_nan_policy_is_rejected(self, tmp_path):
         with pytest.raises(ValueError, match="nan"):
             read_bids(tmp_path, subject="01", task="rest", nan="zero")
+
+
+def test_roi_round_trip_with_acq(tmp_path):
+    write_roi_bids(
+        roi_series(), tmp_path, subject="01", task="rest", acquisition="MedOn", description="dk"
+    )
+    assert (tmp_path / "sub-01" / "eeg" / "sub-01_task-rest_acq-MedOn_desc-dk_eeg.fif").exists()
+    back = read_bids(
+        tmp_path, subject="01", task="rest", acquisition="MedOn", level="roi", description="dk"
+    )
+    np.testing.assert_array_equal(back.data, roi_series().data)

@@ -205,11 +205,40 @@ def _preparation(config: Mapping[str, Any]) -> str:
     if _option(config, "prepare", "zscore"):
         parts.append("Each channel was z-scored.")
     if _option(config, "prepare", "bad_segments") == "mask":
+        keep = list(_option(config, "prepare", "keep_annotations") or [])
+        if keep:
+            names = _join([f"'{p}'" for p in keep])
+            parts.append(
+                f"Only samples inside annotations whose description starts with {names} were "
+                "analysed."
+            )
+        bad = list(_option(config, "prepare", "bad_annotations") or [])
         pad = _option(config, "prepare", "pad_bad_seconds")
         text = "Annotated bad segments were masked out of the estimates"
+        if not bad:
+            text = "Gaps in the recording were masked out of the estimates"
+        elif bad != ["BAD"]:
+            text = (
+                "Annotated bad segments (descriptions starting with "
+                f"{_join([repr(p) for p in bad])}) were masked out of the estimates"
+            )
         if isinstance(pad, int | float) and pad > 0:
             text += f" with {_seconds(pad)} of padding around each segment"
         parts.append(text + ".")
+        z = _option(config, "prepare", "reject_robust_z")
+        if not _is_null(z):
+            spike = (
+                f"Samples where any channel exceeded a robust z-score of {float(z):g} "
+                "(median and 1.4826 times the median absolute deviation over the valid samples) "
+                "were masked"
+            )
+            spike_pad = _option(config, "prepare", "reject_pad_seconds")
+            if isinstance(spike_pad, int | float) and spike_pad > 0:
+                spike += f", with {_seconds(spike_pad)} on each side"
+            parts.append(spike + ".")
+        min_run = _option(config, "prepare", "min_valid_run_seconds")
+        if isinstance(min_run, int | float) and min_run > 0:
+            parts.append(f"Clean runs shorter than {_seconds(min_run)} were discarded.")
     else:
         parts.append("Bad-segment annotations were ignored.")
     lock = _section(config, "prepare", "lock")
