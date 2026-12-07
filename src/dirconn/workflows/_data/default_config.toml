@@ -91,6 +91,6 @@ fail_fast = false                      # stop at the first failing task
 # conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
 # combine_over = ["task", "run"]       # entities pooled within a condition
 # combined_task_label = "pooled"       # task label of the pooled units
-# shared_order = "max"                 # the larger of the two selected orders
+# shared_order = "max"                 # larger of the two selected orders; an integer order is used as is
 # match_samples = "first"              # keep the first valid samples (only rule)
 # min_valid_seconds = 60.0             # skip a subject with less after the cut

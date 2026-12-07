@@ -199,7 +199,12 @@ def test_keys_with_spaces_and_dots_round_trip(tmp_path):
     cfg = PipelineConfig(
         prepare=PrepareConfig(resample_hz=250.0),
         estimation=EstimationConfig(
-            bands={"beta low": (13.0, 20.0), "beta.low": (20.0, 30.0), "muμ": (8.0, 12.0)},
+            bands={
+                "beta low": (13.0, 20.0),
+                "beta.low": (20.0, 30.0),
+                "muμ": (8.0, 12.0),
+                "theta\n": (4.0, 8.0),  # quoted, not written as a bare key
+            },
             params={"gc": {"odd.key": 1, "with space": "x"}},
         ),
     )
@@ -474,6 +479,11 @@ def test_design_enters_the_analysis_hash():
         {"conditions": ("MedOff", "MedOn"), "combine_over": ("task", "task")},
         {"conditions": ("MedOff", "MedOn"), "combine_over": ("ses",)},
         {"conditions": ("MedOff", "MedOn"), "min_valid_seconds": 0},
+        {"conditions": ("MedOff", "MedOn"), "min_valid_seconds": float("nan")},
+        {"conditions": ("A", "B"), "min_valid_secs": 3},  # a typo is an unknown key
+        # a label is matched in full: a trailing newline is not allowed
+        {"conditions": ("MedOff\n", "MedOn")},
+        {"conditions": ("MedOff", "MedOn"), "combined_task_label": "pooled\n"},
         {},  # conditions is required
     ],
 )

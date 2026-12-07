@@ -458,7 +458,8 @@ Run once per recording by its ``controls`` task.
      - ``"max"``
      - ``"max"``
      - The model order used for both conditions: each condition selects its own order on the cut
-       data, and the larger of the two is used.
+       data with the criterion ``estimation.order``, and the larger of the two is used. With an
+       integer ``estimation.order`` nothing is selected: that order is used as is for both.
    * - ``design.match_samples``
      - ``"first"``
      - ``"first"``
@@ -571,6 +572,6 @@ every key:
    # conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
    # combine_over = ["task", "run"]       # entities pooled within a condition
    # combined_task_label = "pooled"       # task label of the pooled units
-   # shared_order = "max"                 # the larger of the two selected orders
+   # shared_order = "max"                 # larger of the two selected orders; an integer order is used as is
    # match_samples = "first"              # keep the first valid samples (only rule)
    # min_valid_seconds = 60.0             # skip a subject with less after the cut

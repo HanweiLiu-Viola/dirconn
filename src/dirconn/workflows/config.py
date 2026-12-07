@@ -504,8 +504,9 @@ class ExecutionConfig(_Section):
     fail_fast: bool = False
 
 
-#: A BIDS label: letters and digits only.
-_BIDS_LABEL = re.compile(r"^[A-Za-z0-9]+$")
+#: A BIDS label: letters and digits only. Use ``fullmatch``: ``$`` also matches before a final
+#: newline.
+_BIDS_LABEL = re.compile(r"[A-Za-z0-9]+")
 
 _DesignEntity = Literal["task", "acq", "run"]
 
@@ -550,7 +551,7 @@ class DesignConfig(_Section):
     @field_validator("conditions")
     @classmethod
     def _conditions_are_labels(cls, value: tuple[str, str]) -> tuple[str, str]:
-        bad = [c for c in value if not _BIDS_LABEL.match(c)]
+        bad = [c for c in value if not _BIDS_LABEL.fullmatch(c)]
         if bad:
             raise ValueError(f"conditions must be BIDS labels (letters and digits), got {bad}.")
         if value[0] == value[1]:
@@ -560,7 +561,7 @@ class DesignConfig(_Section):
     @field_validator("combined_task_label")
     @classmethod
     def _task_label_is_a_label(cls, value: str) -> str:
-        if not _BIDS_LABEL.match(value):
+        if not _BIDS_LABEL.fullmatch(value):
             raise ValueError(
                 f"combined_task_label must be a BIDS label (letters and digits), got {value!r}."
             )
@@ -791,11 +792,12 @@ def _scalar(value: Any) -> str:
     raise TypeError(f"cannot write {type(value).__name__} value {value!r} as TOML.")
 
 
-_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+#: A TOML bare key; matched with ``fullmatch`` (``$`` would let a final newline through).
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _key(name: str) -> str:
-    return name if _BARE_KEY.match(name) else json.dumps(name)
+    return name if _BARE_KEY.fullmatch(name) else json.dumps(name)
 
 
 def _is_table_array(value: Any) -> bool:
