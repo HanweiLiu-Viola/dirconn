@@ -197,7 +197,8 @@ print(edges.to_string(index=False))
 # spectrum, a variance ratio, a coherence), so every panel has its own colour bar, which names the
 # method and the band; compare where each method puts its largest values, not the numbers. imcoh
 # is signed and drawn in red and blue around zero: the two directions of a pair have the same
-# magnitude and opposite signs. Its edge table and its test use the magnitude.
+# magnitude and opposite signs. Its edge table keeps the sign; its test, and the ranking below, use
+# the magnitude.
 BETA_LOW = (13.0, 20.0)
 tables = {}
 for method in METHODS:
@@ -222,8 +223,9 @@ for ax, (method, table) in zip(np.ravel(axes), tables.items(), strict=False):
     where = {"band": BETA_LOW} if result.is_frequency_resolved else {}
     result.plot(ax=ax, significance=significant, **where)
     is_true = [(r.source, r.target) in true_edges for r in table.itertuples()]
-    true_values = table["value"][is_true]
-    other_values = table["value"][[not t for t in is_true]]
+    values = table["value"].abs() if method == "imcoh" else table["value"]  # imcoh: magnitude
+    true_values = values[is_true]
+    other_values = values[[not t for t in is_true]]
     summary.append(
         {
             "method": method,
@@ -240,7 +242,7 @@ print(pd.DataFrame(summary).to_string(index=False))
 # DTF puts the indirect precuneus -> STN above postcentral -> STN: it counts the flow through
 # postcentral by definition. imcoh gives the reversed directions the same magnitude, so it ranks
 # no direction. The cells marked ``*`` are true influences and other pairs among the three nodes
-# of the chain; none involves superiorfrontal.
+# of the chain; for imcoh also superiorfrontal and STN, with a small value just under the threshold.
 
 # %%
 # Diagnostics, control and provenance
@@ -273,12 +275,13 @@ print(progress[["label", "status", "seconds"]].to_string(index=False))
 #   methods (see the benchmark in the documentation). Methods answer different questions: imcoh
 #   is not conditional on the other nodes and is blind to zero-lag coupling, gc is not spectral,
 #   and DTF counts indirect paths (precuneus -> STN here goes through postcentral).
-# * In the full version every tested method found both true influences significant, and also two to
-#   four pairs that are not true influences: all of them among the three nodes of the chain
-#   (the indirect precuneus -> STN and reversed directions), none involving the unconnected
-#   superiorfrontal. With observation noise the best VAR of coupled signals has small real terms
-#   where the network has none, and 60 s are enough to find them (tutorial 16). imcoh gives both
-#   directions of a pair the same magnitude, so its "significant" says coupled, not which way.
+# * In the full version every tested method found both true influences significant. The directed
+#   methods also found two or three pairs that are not true influences, all among the three nodes
+#   of the chain (the indirect precuneus -> STN and reversed directions), none involving the
+#   unconnected superiorfrontal. With observation noise the best VAR of coupled signals has small
+#   real terms where the network has none, and 60 s are enough to find them (tutorial 16). imcoh
+#   gives both directions of a pair the same magnitude, so its "significant" says coupled, not
+#   which way; it also marked superiorfrontal and STN (magnitude 0.03, just under the threshold).
 # * The surrogate test here shuffles 5 s blocks of a 60 s record (12 blocks); with 30 s (the quick
 #   version) only 6 blocks are left to shuffle, which limits how small a p-value can get.
 # * All of these are predictive, not interventional, measures. Each result lists the

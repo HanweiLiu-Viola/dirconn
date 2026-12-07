@@ -235,3 +235,117 @@ def test_sidecar_is_written_last_and_atomically(tmp_path, monkeypatch):
     assert sorted(q.name for q in res.json.parent.iterdir()) == sorted(
         [res.nc.name, res.json.name, res.edges.name]
     )
+
+
+# --- signed values and lossless round trip (0.2.1) ---------------------------------------------
+
+
+def _signed(method="psi"):
+    v = np.array([[np.nan, 0.3, -0.2], [-0.3, np.nan, 0.1], [0.2, -0.1, np.nan]])
+    return Connectivity.from_array(
+        v, source=NODES, provenance=Provenance(method=method, parameters={})
+    )
+
+
+def _table_values(df):
+    return {(s, t): v for s, t, v in zip(df.source, df.target, df.value, strict=True)}
+
+
+def test_antisymmetric_values_keep_their_sign(tmp_path):
+    conn = _signed()
+    res = _write(tmp_path, [], {"broadband": conn}, conn=conn)
+    values = _table_values(read_edges(res.edges))
+    assert values[("a", "b")] == 0.3
+    assert values[("b", "a")] == -0.3
+    meta = json.loads(res.json.read_text(encoding="utf-8"))
+    assert meta["Signed"] is True
+    assert meta["Antisymmetric"] is True
+
+
+def test_signed_but_not_antisymmetric_method(tmp_path):
+    v = np.array([[0.0, -0.6, 0.2], [0.4, 0.0, -0.1], [0.3, 0.5, 0.0]])
+    conn = Connectivity.from_array(
+        v, source=NODES, provenance=Provenance(method="pcmci", parameters={})
+    )
+    res = _write(tmp_path, [], {"broadband": conn}, conn=conn)
+    assert _table_values(read_edges(res.edges))[("a", "b")] == -0.6
+    meta = json.loads(res.json.read_text(encoding="utf-8"))
+    assert (meta["Signed"], meta["Antisymmetric"]) == (True, False)
+
+
+def test_unsigned_values_have_both_flags_false(tmp_path):
+    meta = json.loads(_write(tmp_path, [], {"theta": _band(1)}).json.read_text(encoding="utf-8"))
+    assert (meta["Signed"], meta["Antisymmetric"]) == (False, False)
+
+
+def test_complex_values_stay_magnitudes(tmp_path):
+    v = np.array([[0, 3 - 4j, 1j], [-3 + 4j, 0, 2], [-1j, -2, 0]], dtype=complex)
+    conn = Connectivity.from_array(
+        v, source=NODES, provenance=Provenance(method="not_registered", parameters={})
+    )
+    res = _write(tmp_path, [], {"broadband": conn}, conn=conn)
+    assert _table_values(read_edges(res.edges))[("b", "a")] == 5.0
+    meta = json.loads(res.json.read_text(encoding="utf-8"))
+    assert meta["ValueIsMagnitude"] is True
+    assert (meta["Signed"], meta["Antisymmetric"]) == (False, False)
+
+
+def test_nan_cells_round_trip_as_nan(tmp_path):
+    conn = _signed()
+    v = np.array(conn.values)
+    v[0, 2], v[2, 0] = np.nan, np.nan
+    conn = Connectivity.from_array(v[:, :, 0, 0], source=NODES, provenance=conn.provenance)
+    res = _write(tmp_path, [], {"broadband": conn}, conn=conn)
+    assert "n/a" in res.edges.read_text(encoding="utf-8")
+    values = _table_values(read_edges(res.edges))
+    assert np.isnan(values[("a", "c")]) and np.isnan(values[("c", "a")])
+    assert values[("b", "c")] == 0.1
+
+
+def test_edge_values_round_trip_bitwise(tmp_path):
+    # pandas < 3.1 parses floats lossily by default (about 1e-16 off); the reader must not
+    rng = np.random.default_rng(3)
+    nodes = tuple(f"n{k}" for k in range(16))
+    v = rng.standard_normal((16, 16)) * 10.0 ** rng.integers(-12, 3, (16, 16))
+    conn = Connectivity.from_array(
+        v, source=nodes, provenance=Provenance(method="not_registered", parameters={})
+    )
+    res = _write(tmp_path, [], {"broadband": conn}, conn=conn, node_kinds=None)
+    values = _table_values(read_edges(res.edges))
+    mismatched = [
+        (s, t)
+        for i, s in enumerate(nodes)
+        for j, t in enumerate(nodes)
+        if i != j and values[(s, t)] != v[i, j]
+    ]
+    assert mismatched == []
+
+
+def test_time_resolved_table_keeps_sign_and_bits(tmp_path):
+    rng = np.random.default_rng(5)
+    v = rng.standard_normal((3, 3, 1, 4)) / 7.0
+    conn = Connectivity.from_array(
+        v, source=NODES, times=np.arange(4.0), provenance=Provenance(method="psi", parameters={})
+    )
+    df = read_edges(_write(tmp_path, [], {"alpha": conn}, conn=conn).edges)
+    assert (df.value < 0).any()
+    for s, t, time, value in zip(df.source, df.target, df.time, df.value, strict=True):
+        assert value == v[NODES.index(s), NODES.index(t), 0, int(time)]
+
+
+def test_unknown_method_flags_are_inferred(tmp_path):
+    anti = _signed(method="not_registered")
+    meta = json.loads(
+        _write(tmp_path / "a", [], {"x": anti}, conn=anti).json.read_text(encoding="utf-8")
+    )
+    assert (meta["Signed"], meta["Antisymmetric"]) == (True, True)
+    plain = _band(2)
+    plain = Connectivity.from_array(
+        np.asarray(plain.values)[:, :, 0, 0],
+        source=NODES,
+        provenance=Provenance(method="not_registered", parameters={}),
+    )
+    meta = json.loads(
+        _write(tmp_path / "b", [], {"x": plain}, conn=plain).json.read_text(encoding="utf-8")
+    )
+    assert (meta["Signed"], meta["Antisymmetric"]) == (False, False)

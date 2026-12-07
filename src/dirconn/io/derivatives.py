@@ -189,6 +189,36 @@ def _is_directed(conn: Connectivity) -> bool:
     return not bool(np.allclose(v, np.swapaxes(v, 0, 1), equal_nan=True))
 
 
+def _value_flags(conn: Connectivity) -> tuple[bool, bool]:
+    """``(signed, antisymmetric)`` of the values a result writes to its edge table.
+
+    Complex values are written as magnitudes, so both are false. A registered method answers from
+    its :class:`~dirconn.methods.base.MethodInfo` (an antisymmetric measure is signed); for any
+    other method they are inferred from the finite off-diagonal values (any negative value counts
+    as signed).
+    """
+    from dirconn.methods.base import method_info
+
+    values = np.asarray(conn.values)
+    if np.iscomplexobj(values):
+        return False, False
+    info = method_info(conn.provenance.method)
+    if info is not None:
+        return bool(info.signed or info.antisymmetric), bool(info.antisymmetric)
+    v = values.astype(float)
+    off = ~np.eye(v.shape[0], v.shape[1], dtype=bool)[:, :, None, None]
+    off = np.broadcast_to(off, v.shape)
+    finite = off & np.isfinite(v)
+    signed = bool(np.any(v[finite] < 0))
+    mirrored = -np.swapaxes(v, 0, 1)
+    antisymmetric = bool(
+        signed
+        and np.array_equal(np.isfinite(v) & off, np.isfinite(mirrored) & off)
+        and np.allclose(v[finite], mirrored[finite])
+    )
+    return signed, antisymmetric
+
+
 def _source_name(path: Path, bids_dir: Path) -> str:
     try:
         return Path(path).relative_to(bids_dir).as_posix()
@@ -238,7 +268,9 @@ def _edge_rows(
     timed = any(bc.values.shape[3] != 1 for _, bc in items)
     rows: list[dict[str, Any]] = []
     for name, bc in items:
-        values = np.abs(bc.values[:, :, 0, :])  # (source, target, time); magnitude if complex
+        values = bc.values[:, :, 0, :]  # (source, target, time)
+        if np.iscomplexobj(values):
+            values = np.abs(values)  # complex measures are tabulated as magnitudes
         test = by_band.get(name)
         if timed and test is not None and np.shape(test.pvalues) != bc.values.shape:
             # The test was fitted on another time axis (block shuffling re-segments the record
@@ -306,8 +338,11 @@ def write_result(
     task_key : str
         Key of the pipeline task, read back by :func:`result_task_key` for resuming.
     long_table : bool
-        Whether to write ``_edges.tsv``. Complex values are written as magnitudes
-        (``ValueIsMagnitude`` in the sidecar). A result without bands is tabulated only when it
+        Whether to write ``_edges.tsv``. Real values keep their sign; complex values are written
+        as magnitudes (``ValueIsMagnitude`` in the sidecar). The sidecar's ``Signed`` says whether
+        the sign carries meaning (a direction or the sign of a coupling; an unsigned measure can
+        still have small negative estimates) and ``Antisymmetric`` whether
+        ``value(j, i) = -value(i, j)``. A result without bands is tabulated only when it
         has no frequency axis (otherwise the table has the header only). A time-resolved result
         gives one row per pair, band and time point, with a ``time`` column in seconds
         (`TIME_EDGE_COLUMNS`); its test columns are ``n/a`` when the test's p-values do not have
@@ -367,6 +402,7 @@ def write_result(
         "Statistics": _statistics(tests),
     }
     meta["Bands"] = _band_limits(bands)
+    meta["Signed"], meta["Antisymmetric"] = _value_flags(conn)
     if node_kinds is not None:
         meta["NodeKinds"] = list(node_kinds)
     if sfreq is not None:
@@ -392,9 +428,23 @@ def _band_limits(bands: Mapping[str, Connectivity]) -> dict[str, list[float] | N
     return limits
 
 
+def _exact_float_parsing() -> dict[str, str]:
+    """``read_csv`` options that read floats back exactly as written.
+
+    pandas before 3.1 parses floats with a fast routine that can miss the written value by about
+    1e-16; ``float_precision="round_trip"`` is exact there. From 3.1 the default is exact and the
+    option is deprecated.
+    """
+    major, minor = (int(part) for part in pd.__version__.split(".")[:2])
+    return {} if (major, minor) >= (3, 1) else {"float_precision": "round_trip"}
+
+
 def read_edges(path: Path) -> pd.DataFrame:
-    """Read an ``_edges.tsv`` table; ``n/a`` becomes NaN (``significant`` keeps booleans)."""
-    return pd.read_csv(path, sep="\t", na_values=["n/a"])
+    """Read an ``_edges.tsv`` table; ``n/a`` becomes NaN (``significant`` keeps booleans).
+
+    Values are read back exactly as written (the table holds the shortest repr of each float).
+    """
+    return pd.read_csv(path, sep="\t", na_values=["n/a"], **_exact_float_parsing())
 
 
 def result_task_key(json_path: Path) -> str | None:

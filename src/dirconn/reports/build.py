@@ -441,7 +441,7 @@ def _configured_bands(out: MethodOutput, edges: pd.DataFrame | None) -> list[str
 
 
 def _choose_pairs(edges: pd.DataFrame | None, nodes: Sequence[str]) -> list[tuple[str, str]]:
-    """Pick at most ``MAX_PAIRS`` ordered pairs: significant first, then by largest value."""
+    """Pick at most ``MAX_PAIRS`` ordered pairs: significant first, then by largest ``|value|``."""
     ranked: dict[tuple[str, str], tuple[bool, float]] = {}
     if edges is not None and {"source", "target", "value"} <= set(edges.columns):
         flags = edges["significant"] if "significant" in edges.columns else [False] * len(edges)
@@ -453,7 +453,7 @@ def _choose_pairs(edges: pd.DataFrame | None, nodes: Sequence[str]) -> list[tupl
             if key[0] == key[1] or not math.isfinite(value):
                 continue
             sig, top = ranked.get(key, (False, -math.inf))
-            ranked[key] = (sig or _is_true(flag), max(top, float(value)))
+            ranked[key] = (sig or _is_true(flag), max(top, abs(float(value))))
     ordered = sorted(ranked, key=lambda k: (not ranked[k][0], -ranked[k][1], k[0], k[1]))
     pairs = ordered[:MAX_PAIRS]
     for src in nodes:
@@ -468,7 +468,7 @@ def _choose_pairs(edges: pd.DataFrame | None, nodes: Sequence[str]) -> list[tupl
 def _matrix_body(
     out: MethodOutput, edges: pd.DataFrame, band: str, nodes: Sequence[str], *, known: bool
 ) -> _Body:
-    svg = band_matrix_svg(edges, band, nodes, title=f"{out.desc}, {band}")
+    svg = band_matrix_svg(edges, band, nodes, title=f"{out.desc}, {band}", diverging=out.signed)
     caption = (
         f"{out.desc} value of the {band} band; rows are sources and columns are targets. "
         "An asterisk marks an edge that is significant after correction."
@@ -481,12 +481,18 @@ def _matrix_body(
 def _net_body(
     out: MethodOutput, edges: pd.DataFrame, band: str, kinds: Mapping[str, str]
 ) -> _Body | None:
-    svg = net_direction_svg(edges, kinds, band)
+    svg = net_direction_svg(edges, kinds, band, antisymmetric=out.antisymmetric)
     if not svg:
         return None
+    how = (
+        "value(i to j) itself, because the measure is antisymmetric (value(j to i) = "
+        "-value(i to j))"
+        if out.antisymmetric
+        else "value(i to j) minus value(j to i)"
+    )
     caption = (
         f"Net direction of {out.desc} in the {band} band for pairs of nodes of different kinds: "
-        "value(i to j) minus value(j to i)."
+        f"{how}."
     )
     return _Body(caption, svg=svg)
 
@@ -645,13 +651,13 @@ def _significant_body(out: MethodOutput, edges: pd.DataFrame) -> _Body | None:
     if not total:
         return _Body("No edge is significant after correction.", table=[])
     rows["_p_adj"] = pd.to_numeric(rows["p_adj"], errors="coerce") if "p_adj" in rows else np.nan
-    rows["_value"] = pd.to_numeric(rows["value"], errors="coerce")
+    rows["_value"] = pd.to_numeric(rows["value"], errors="coerce").abs()
     rows = rows.sort_values(["_p_adj", "_value"], ascending=[True, False], na_position="last")
     shown = rows.head(MAX_SIGNIFICANT_ROWS)
     table = _records(shown, ["source", "target", "band", "time", "value", "p", "p_adj"])
     caption = (
         f"{len(shown)} of {total} significant rows shown, ordered by adjusted p value and then "
-        "by value."
+        "by |value|."
     )
     return _Body(caption, table=table)
 

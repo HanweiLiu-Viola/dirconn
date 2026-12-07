@@ -123,6 +123,14 @@ Each method gives three files per recording.
           points of the result.
       * - ``ValueIsMagnitude``
         - Present for complex-valued measures: the edge table holds magnitudes.
+      * - ``Signed``
+        - Whether the sign of a value carries meaning: a direction (``trgc``, ``psi``, ``imcoh``)
+          or the sign of a coupling (``pcmci``). A measure with ``Signed`` false can still have
+          small negative estimates (the bias of ``te``), so do not read it as "never negative".
+          ``false`` for complex-valued measures, whose table holds magnitudes.
+      * - ``Antisymmetric``
+        - Whether ``value(j, i) = -value(i, j)`` by construction (``trgc``, ``psi``,
+          ``imcoh``): one number per pair, so the net direction is the value itself.
       * - ``TaskKey``
         - Key of the task that wrote the result; a later run skips the task when it matches.
       * - ``DirconnVersion``, ``DerivativesVersion``
@@ -136,14 +144,16 @@ Each method gives three files per recording.
    ``source``      Node the influence comes from.
    ``target``      Node it goes to.
    ``band``        Band name; ``broadband`` for a method without frequency resolution.
-   ``value``       The band value (magnitude for complex measures).
+   ``value``       The band value, with its sign (magnitude for complex measures). Read back
+                   with ``dirconn.io.derivatives.read_edges``, values are bit-identical to
+                   the written ones.
    ``p``           Raw p-value of the band's test.
    ``p_adj``       Corrected p-value (``statistics.correction``).
    ``significant`` ``True`` when ``p_adj < statistics.alpha``, else ``False``.
    =============== ==============================================================================
 
    The test columns are ``n/a`` without a test (``statistics.test = "none"``, and always for
-   ``desc-trgc``). :func:`dirconn.io.derivatives.read_edges` reads the table with ``n/a`` as NaN. A
+   ``desc-trgc``). ``dirconn.io.derivatives.read_edges`` reads the table with ``n/a`` as NaN. A
    time-resolved result (``adtf``, ``tpdc``, ``wdtf``) has one row per pair, band and time point,
    with a ``time`` column (seconds) after ``band``; its correction runs over pairs and time points
    together. On a continuous record with block shuffling (the default) it is not tested and its
