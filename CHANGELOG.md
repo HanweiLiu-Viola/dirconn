@@ -6,6 +6,8 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
 ### Fixed
 
 - The `_edges.tsv` tables of 0.2.0 held the absolute value of every result, so signed measures lost
@@ -315,6 +317,7 @@ All notable changes to dirconn are listed here. The format follows
   GitHub Pages, and a release workflow that publishes to TestPyPI and PyPI with Trusted
   Publishing.
 
-[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.2.1
 [0.2.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.1.0
