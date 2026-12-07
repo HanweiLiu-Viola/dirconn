@@ -325,6 +325,45 @@ def test_freqs_conflict_with_method_frequency_params():
         assert key in str(exc.value) and "ssgc" in str(exc.value)
 
 
+@pytest.mark.parametrize("grid", [(0.1, 50.0, 0.1), (1.0, 50.0, 0.1)])
+def test_freq_grid_never_ends_above_stop(grid):
+    start, stop, step = grid
+    values = FreqGrid(start=start, stop=stop, step=step).values()
+    assert values[-1] <= stop
+    assert values[-1] == stop
+    assert values.size == round((stop - start) / step) + 1
+
+
+def test_bands_must_lie_inside_the_grid():
+    with pytest.raises(pydantic.ValidationError, match="theta") as exc:
+        EstimationConfig(freqs=FreqGrid(start=13.0, stop=30.0, step=0.5))  # default bands
+    assert "estimation.freqs" in str(exc.value)
+    with pytest.raises(pydantic.ValidationError, match="theta"):
+        EstimationConfig(
+            bands={"theta": (4.0, 8.0)}, freqs=FreqGrid(start=7.0, stop=40.0, step=0.5)
+        )
+    with pytest.raises(pydantic.ValidationError, match="beta"):
+        EstimationConfig(
+            bands={"beta": (13.0, 30.0)}, freqs=FreqGrid(start=1.0, stop=25.0, step=0.5)
+        )
+    EstimationConfig(freqs=FreqGrid(**HAND_GRID))  # default bands, 1-60 Hz grid
+    EstimationConfig(bands={"beta": (13.0, 30.0)}, freqs=FreqGrid(start=13.0, stop=30.0, step=1.0))
+
+
+def test_frequency_params_of_methods_without_a_grid_are_kept():
+    grid = FreqGrid(**HAND_GRID)
+    cfg = EstimationConfig(methods=("ssgc", "mtgc"), params={"mtgc": {"fmax": 40.0}}, freqs=grid)
+    assert cfg.params == {"mtgc": {"fmax": 40.0}}
+    with pytest.raises(pydantic.ValidationError, match="estimation.freqs"):
+        EstimationConfig(methods=("ssgc", "dtf"), params={"dtf": {"fmax": 40.0}}, freqs=grid)
+
+
+def test_set_override_changes_a_grid_that_is_set():
+    cfg = PipelineConfig(estimation=EstimationConfig(freqs=FreqGrid(**HAND_GRID)))
+    changed = apply_overrides(cfg, ["estimation.freqs.stop=40", "estimation.freqs.step=1"])
+    assert changed.estimation.freqs == FreqGrid(start=1.0, stop=40.0, step=1.0)
+
+
 def test_freqs_round_trip_through_toml(tmp_path):
     path = tmp_path / "in.toml"
     path.write_text(

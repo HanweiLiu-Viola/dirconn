@@ -8,6 +8,7 @@ sections that change numerical results (it keys per-task caches).
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -265,6 +266,12 @@ def _default_bands() -> dict[str, tuple[float, float]]:
 _FREQUENCY_KEYS = frozenset({"freqs", "fmax", "n_freqs"})
 
 
+def _takes_freqs(method: str) -> bool:
+    """Whether the estimator class of ``method`` has a ``freqs`` field (and so gets the grid)."""
+    cls = REGISTRY[method]
+    return dataclasses.is_dataclass(cls) and any(f.name == "freqs" for f in dataclasses.fields(cls))
+
+
 class FreqGrid(_Section):
     """An explicit, evenly spaced frequency grid; the TOML sub-table ``[estimation.freqs]``.
 
@@ -295,8 +302,13 @@ class FreqGrid(_Section):
         return self
 
     def values(self) -> np.ndarray:
-        """Return the grid, ``np.arange(start, stop + step / 2, step)``, in Hz."""
-        return np.arange(self.start, self.stop + self.step / 2, self.step)
+        """Return the grid, ``np.arange(start, stop + step / 2, step)`` clamped to ``stop``, in Hz.
+
+        ``np.arange`` may put the last point a few ulps above ``stop`` (``(0.1, 50, 0.1)`` ends
+        at ``50.00000000000001``); the clamp makes it end at ``stop`` exactly, so a grid ending at
+        the Nyquist frequency is accepted by the estimators. Points below ``stop`` are unchanged.
+        """
+        return np.minimum(np.arange(self.start, self.stop + self.step / 2, self.step), self.stop)
 
 
 class EstimationConfig(_Section):
@@ -319,8 +331,9 @@ class EstimationConfig(_Section):
         Frequency ranges (for example line noise) excluded from band reduction.
     freqs : FreqGrid or None
         Explicit frequency axis of the estimators that take one (the classes with a ``freqs``
-        field); ``None`` keeps each estimator's own axis. Methods with a grid may not set
-        ``freqs``, ``fmax`` or ``n_freqs`` in ``params``.
+        field); ``None`` keeps each estimator's own axis. With a grid, every band must lie
+        within ``[start, stop]``, and the methods that get the grid may not set ``freqs``,
+        ``fmax`` or ``n_freqs`` in ``params``.
     params : dict of str to dict
         Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``.
     """
@@ -388,7 +401,16 @@ class EstimationConfig(_Section):
                 "psi takes its bands from estimation.bands; remove bands from [estimation.psi]."
             )
         if self.freqs is not None:
+            grid = self.freqs
+            for name, (lo, hi) in self.bands.items():
+                if lo < grid.start or hi > grid.stop:
+                    raise ValueError(
+                        f"band {name!r} ({lo}, {hi}) Hz is not inside the grid estimation.freqs "
+                        f"({grid.start} to {grid.stop} Hz); every band must lie within it."
+                    )
             for method, kwargs in self.params.items():
+                if method not in REGISTRY or not _takes_freqs(method):
+                    continue  # this estimator keeps its own frequency axis
                 clash = sorted(_FREQUENCY_KEYS & set(kwargs))
                 if clash:
                     raise ValueError(

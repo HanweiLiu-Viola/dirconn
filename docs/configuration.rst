@@ -23,7 +23,9 @@ The file
 * **No null in TOML.** TOML has no null value, so the nullable fields (``prepare.resample_hz`` and
   ``input.description``) are switched off with the string ``"null"`` (any case), in the file or with
   ``--set key=null``. The configuration that dirconn writes back (``dirconn.toml`` in the output)
-  uses the same string.
+  uses the same string. ``estimation.freqs`` is unset by default and is written back as
+  ``freqs = "null"``; it is switched on (a ``[estimation.freqs]`` sub-table) or off in the file
+  only. ``--set estimation.freqs.<field>=...`` changes a grid that is set.
 * **Per-method options.** A sub-table of ``[estimation]`` that is not one of its fields holds the
   keyword arguments of the estimator of that name:
 
@@ -267,8 +269,10 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
        (checked when the record is estimated). It is passed as ``freqs`` to the estimators that
        have that option: ``dtf``, ``pdc``, ``gpdc``, ``rpdc``, ``ssgc`` and the time-varying
        ``adtf``, ``tpdc``, ``wdtf``. The other frequency-resolved methods (``mtgc``, ``imcoh``,
-       ``psi``) keep their own frequency axis. With a grid, no ``[estimation.<method>]`` may set
-       ``freqs``, ``fmax`` or ``n_freqs``. Unset, each estimator uses its default axis.
+       ``psi``) keep their own frequency axis. With a grid, every band of ``estimation.bands``
+       must lie within ``[start, stop]``, and the sub-tables of the methods that get the grid may
+       not set ``freqs``, ``fmax`` or ``n_freqs``. The last point is clamped to ``stop``, so the
+       grid never ends a rounding error above it. Unset, each estimator uses its default axis.
    * - ``estimation.params.<method>.<key>``
      - any TOML value
      - none

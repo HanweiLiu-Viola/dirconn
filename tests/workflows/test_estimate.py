@@ -320,3 +320,24 @@ def test_method_kwargs_puts_the_grid_on_spectral_var_methods(ts):
     assert "100" in str(exc.value)
     est = estimate(ts, "ssgc", cfg)
     assert np.asarray(est.full.freqs).tobytes() == hand.tobytes()
+
+
+def test_time_varying_methods_with_a_freqs_field_get_the_grid(ts):
+    from dirconn.workflows.steps.estimate import method_kwargs
+
+    grid = FreqGrid(start=1.0, stop=60.0, step=0.5)
+    cfg = _cfg(methods=("adtf", "tpdc", "wdtf"), freqs=grid)
+    for method in ("adtf", "tpdc", "wdtf"):
+        assert method_kwargs(method, cfg, ts)["freqs"].tobytes() == grid.values().tobytes()
+
+
+def test_a_grid_ending_at_the_record_nyquist_runs():
+    rng = np.random.default_rng(0)
+    record = TimeSeries.from_array(
+        rng.standard_normal((3, 3000)), sfreq=100.0, names=["a", "b", "c"]
+    )
+    cfg = _cfg(methods=("dtf",), freqs=FreqGrid(start=1.0, stop=50.0, step=0.1))
+    est = estimate(record, "dtf", cfg)
+    freqs = np.asarray(est.full.freqs)
+    assert freqs[-1] == 50.0
+    assert freqs.size == 491
