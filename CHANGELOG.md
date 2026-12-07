@@ -6,6 +6,20 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The `_edges.tsv` tables of 0.2.0 held the absolute value of every result, so signed measures lost
+  their sign: `trgc`, `psi` and `imcoh` (net flows, `value(j, i) = -value(i, j)`) and `pcmci`
+  (partial correlations). The documentation said only complex values become magnitudes; real values
+  now keep their sign, and the sidecar records `Signed` and `Antisymmetric`. Tables written by 0.2.0
+  need a new participant run (`--reports-only` rebuilds the reports, not the tables).
+- `dirconn.io.derivatives.read_edges` reads values back exactly as written. With pandas before 3.1
+  the default parser could miss a value by about 1e-16.
+- The participant report draws signed results with a diverging colour map centred at zero; the net
+  direction of an antisymmetric measure is its value (0.2.0 drew `value(i to j) - value(j to i)`,
+  which is zero for the absolute values it read, and would be twice the net flow for signed
+  values); pairs and significant rows are ranked by `|value|`.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

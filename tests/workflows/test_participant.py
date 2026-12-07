@@ -506,3 +506,46 @@ def test_time_varying_method_on_epochs_keeps_p_values_per_time_point(
     edges = read_edges(table)
     assert edges["time"].nunique() > 1
     assert edges["p"].notna().all() and edges["p_adj"].notna().all()
+
+
+SIGNED_CONFIG = """[prepare]
+resample_hz = "null"
+
+[estimation]
+methods = ["gc", "psi"]
+order = 3
+
+[controls]
+time_reversal = true
+
+[statistics]
+test = "none"
+"""
+
+
+def test_signed_results_keep_their_sign_in_the_edge_tables(
+    bids_tiny_copy: Path, tmp_path: Path
+) -> None:
+    cfg = _config(tmp_path, base=SIGNED_CONFIG)
+    units = [u for u in _units(bids_tiny_copy, cfg) if u.label() == "sub-01_task-rest_run-1"]
+    run = _run_units(bids_tiny_copy, tmp_path / "out", cfg, units)
+    assert run.summary.failed == 0
+    for desc, flags in (("trgc", (True, True)), ("psi", (True, True)), ("gc", (False, False))):
+        (table,) = run.root.rglob(f"*_desc-{desc}_edges.tsv")
+        meta = json.loads(
+            table.with_name(table.name.replace("_edges.tsv", "_conn.json")).read_text(
+                encoding="utf-8"
+            )
+        )
+        assert (meta["Signed"], meta["Antisymmetric"]) == flags, desc
+        edges = read_edges(table)
+        value = {
+            (s, t, b): v
+            for s, t, b, v in zip(edges.source, edges.target, edges.band, edges.value, strict=True)
+        }
+        if flags[1]:
+            assert (edges.value < 0).any(), desc
+            for (s, t, b), v in value.items():
+                assert value[(t, s, b)] == -v, (desc, s, t, b)
+        else:
+            assert (edges.value >= 0).all(), desc
