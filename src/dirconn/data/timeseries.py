@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -72,6 +72,8 @@ class TimeSeries:
     predict: np.ndarray | None = None
     history: tuple[dict[str, Any], ...] = ()
     segments: np.ndarray | None = None
+    # set per instance in __post_init__: whether a trial holds two segments
+    _multi_segment: ClassVar[bool] = False
 
     def __post_init__(self) -> None:
         """Validate and normalise the fields."""

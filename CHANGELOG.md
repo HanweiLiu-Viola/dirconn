@@ -6,6 +6,45 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The `acq` entity: recordings that differ only in `acq-` (for example `acq-MedOff` and
+  `acq-MedOn`) are separate units, derivative file names carry `acq-` between `task-` and `run-`,
+  and the filter file accepts an `acquisition` key. Units without `acq` keep their file names.
+- `input.exclude`: `[[input.exclude]]` tables list recordings to leave out, each with every entity
+  of the recording and a `reason`. An entry must match exactly one recording of the dataset, before
+  `--participant-label` and the other filters; the excluded recordings and their reasons are written
+  to the run provenance, and a non-empty list is part of the analysis hash.
+- Sample selection by annotations, at the sensor and the region level: `prepare.keep_annotations`
+  (for example `["rest"]`) and `prepare.bad_annotations` (default `["BAD"]`), with case-sensitive
+  prefixes. An annotation covers the samples from `floor((onset - first_time) * sfreq)` to
+  `ceil((onset - first_time + duration) * sfreq)`. `write_roi_bids(..., annotations=...)` stores
+  annotations in region-level files and `read_bids(..., annotations=AnnotationSelection(...))` applies
+  them (`dirconn.io.annotations`).
+- Cleaning steps in `prepare`: robust z-score spike rejection (`reject_robust_z`,
+  `reject_pad_seconds`), removal of short valid runs (`min_valid_run_seconds`), then a crop to the
+  span from the first to the last valid sample. They run when one of them or `keep_annotations` is
+  set, and need `bad_segments = "mask"` and continuous data. A recording with no valid sample left
+  fails its task with `NoValidSamplesError`; the other recordings run on.
+- `TimeSeries.segments`, `TimeSeries.effective_segments()` and `TimeSeries.concatenate`: records
+  joined end to end keep their segments, and no VAR lag window, whiteness-check pair, shuffled
+  block, epoch or Welch run spans two segments (decision record 0006). `mvar.row_mask` and
+  `lagged_design` take `segments=`, `residual_whiteness_check` takes `seams=`, and the
+  `block_shuffle_blocks` history entry counts `n_segments` and `n_segments_without_block`.
+
+### Changed
+
+- Sensor-level recordings read by `dirconn-bids` mark bad annotations with the interval rule above
+  instead of MNE's `reject_by_annotation`, which rounds both ends and matches `bad` in any case. A
+  bad interval whose ends are not on the sample grid can mask one more sample at each end, and
+  lowercase `bad...` annotations are no longer matched by default: set
+  `bad_annotations = ["BAD", "bad"]` to keep them. `TimeSeries.from_mne(..., bad_annotations=...)` and
+  `read_bids(..., bad_annotations=...)` keep the MNE behaviour.
+- The z-score of `prepare` sets invalid samples to 0 (they were rescaled with the valid ones), and a
+  single-trial record uses the mean and standard deviation of all its valid samples per channel in
+  the form `x[:, valid].mean(axis=1)`; the history entry says `"scope": "recording"`. Estimates do not
+  change: no method reads invalid samples.
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed
