@@ -599,7 +599,7 @@ def input_hash(data: TimeSeries) -> str:
     """Return the input hash recorded in a provenance: the data, and the masks if there are any.
 
     Without masks it is :func:`dirconn.data.provenance.array_hash` of the samples, as before masks
-    existed, so data that carry no masks keep their hash.
+    existed, so data that carry no masks keep their hash. Segments enter only when set.
     """
     if not data.has_mask:
         return array_hash(data.data)
@@ -609,6 +609,8 @@ def input_hash(data: TimeSeries) -> str:
         array_hash(full if data.valid is None else data.valid),
         array_hash(full if data.predict is None else data.predict),
     ]
+    if data.segments is not None:
+        parts.append(array_hash(data.segments))
     return array_hash(np.frombuffer("".join(parts).encode(), dtype=np.uint8))
 
 

@@ -22,7 +22,7 @@ def save_timeseries(ts: TimeSeries, path: Path) -> None:
     Parameters
     ----------
     ts : TimeSeries
-        Series to store. Absent masks are stored as empty arrays.
+        Series to store. Absent masks and segments are stored as empty arrays.
     path : Path
         Destination of the arrays; the parent directory must exist.
     """
@@ -32,6 +32,7 @@ def save_timeseries(ts: TimeSeries, path: Path) -> None:
         data=ts.data,
         valid=_EMPTY if ts.valid is None else ts.valid,
         predict=_EMPTY if ts.predict is None else ts.predict,
+        segments=np.zeros((0, 0), dtype=np.int64) if ts.segments is None else ts.segments,
     )
     meta = {
         "sfreq": ts.sfreq,
@@ -62,6 +63,7 @@ def load_timeseries(path: Path) -> TimeSeries:
         data = np.array(arrays["data"])
         valid = np.array(arrays["valid"])
         predict = np.array(arrays["predict"])
+        segments = np.array(arrays["segments"]) if "segments" in arrays.files else None
     return TimeSeries(
         data,
         sfreq=meta["sfreq"],
@@ -71,4 +73,5 @@ def load_timeseries(path: Path) -> TimeSeries:
         valid=valid if valid.size else None,
         predict=predict if predict.size else None,
         history=tuple(meta["history"]),
+        segments=segments if segments is not None and segments.size else None,
     )
