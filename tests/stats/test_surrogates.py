@@ -501,6 +501,8 @@ class TestBlockShuffleMasks:
             "step": "block_shuffle_blocks",
             "n_blocks_total": 20,
             "n_blocks_kept": 20,
+            "n_segments": 1,
+            "n_segments_without_block": 0,
         }
         out = generator.generate_one(prepared, rng(5)).data
         blocks = x.reshape(3, 20, 50).transpose(1, 0, 2)
@@ -509,3 +511,37 @@ class TestBlockShuffleMasks:
         for ch in range(3):
             expected[:, ch] = blocks[gen.permutation(20), ch]
         np.testing.assert_array_equal(out, expected)
+
+
+class TestBlockShuffleSegments:
+    def test_blocks_never_cross_a_segment_seam(self):
+        gen = rng()
+        a = TimeSeries.from_array(gen.standard_normal((2, 250)), 100.0)
+        b = TimeSeries.from_array(gen.standard_normal((2, 130)), 100.0)
+        c = TimeSeries.concatenate([a, b])
+        out = BlockShuffle(100).blocks(c)
+        starts = [0, 100, 250]
+        for k, s in enumerate(starts):
+            np.testing.assert_array_equal(out.data[k], c.data[0][:, s : s + 100])
+        entry = out.history[-1]
+        assert entry["n_blocks_kept"] == 3
+        assert entry["n_segments"] == 2
+        assert entry["n_segments_without_block"] == 0
+
+    def test_a_segment_shorter_than_a_block_gives_none(self):
+        gen = rng()
+        a = TimeSeries.from_array(gen.standard_normal((2, 250)), 100.0)
+        b = TimeSeries.from_array(gen.standard_normal((2, 50)), 100.0)
+        out = BlockShuffle(100).blocks(TimeSeries.concatenate([a, b]))
+        assert out.n_trials == 2
+        assert out.history[-1]["n_segments_without_block"] == 1
+
+    def test_unsegmented_blocks_are_unchanged(self):
+        gen = rng()
+        v = np.ones(500, bool)
+        v[120:130] = False
+        ts = TimeSeries.from_array(gen.standard_normal((2, 500)), 100.0, valid=v)
+        out = BlockShuffle(100).blocks(ts)
+        np.testing.assert_array_equal(out.data[0], ts.data[0][:, 0:100])
+        np.testing.assert_array_equal(out.data[1], ts.data[0][:, 130:230])
+        assert out.history[-1]["n_segments"] == 2

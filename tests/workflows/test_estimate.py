@@ -120,6 +120,8 @@ def test_observed_history_carries_the_block_counts_on_masked_data():
         "step": "block_shuffle_blocks",
         "n_blocks_total": 7,
         "n_blocks_kept": 6,
+        "n_segments": 2,
+        "n_segments_without_block": 0,
     }
 
 
