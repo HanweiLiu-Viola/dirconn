@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 import numpy as np
 import pydantic
 import pytest
@@ -11,6 +14,7 @@ from dirconn.stats.significance import _NAMED_SURROGATES
 from dirconn.workflows.config import (
     CORRECTION_METHODS,
     SURROGATES,
+    DesignConfig,
     EstimationConfig,
     ExcludeEntry,
     FreqGrid,
@@ -387,3 +391,105 @@ def test_freqs_round_trip_through_toml(tmp_path):
     # the grid is part of the analysis
     gridless = cfg.estimation.model_copy(update={"freqs": None})
     assert analysis_hash(cfg) != analysis_hash(cfg.model_copy(update={"estimation": gridless}))
+
+
+# the example of the spec, section B2.1, verbatim
+SPEC_DESIGN_TOML = """\
+[design]
+condition_entity = "acq"
+conditions = ["MedOff", "MedOn"]
+combine_over = ["task", "run"]
+combined_task_label = "pooled"
+shared_order = "max"
+match_samples = "first"   # 0.3.0 只实现这一种
+min_valid_seconds = 60
+"""
+
+
+def _hash_before_design(cfg: PipelineConfig) -> str:
+    """``analysis_hash`` as computed before the ``[design]`` section existed."""
+    dump = cfg.model_dump(mode="json")
+    hashed = {k: dump[k] for k in ("prepare", "estimation", "statistics", "controls")}
+    if cfg.input.exclude:
+        hashed["input_exclude"] = dump["input"]["exclude"]
+    blob = json.dumps(hashed, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def test_design_section_round_trips(tmp_path):
+    path = tmp_path / "in.toml"
+    path.write_text(SPEC_DESIGN_TOML, encoding="utf-8")
+    cfg = load_config(path)
+    assert cfg.design is not None
+    assert cfg.design.conditions == ("MedOff", "MedOn")
+    assert cfg.design == DesignConfig(conditions=("MedOff", "MedOn"))  # the example = defaults
+    assert cfg.design.min_valid_seconds == 60.0
+    out = tmp_path / "out.toml"
+    dump_config(cfg, out)
+    assert "[design]" in out.read_text(encoding="utf-8")
+    assert load_config(out) == cfg
+    assert config_hash(load_config(out)) == config_hash(cfg)
+    # unset: written as design = "null" and read back as None
+    plain = PipelineConfig()
+    assert plain.design is None
+    dump_config(plain, out)
+    assert 'design = "null"' in out.read_text(encoding="utf-8")
+    assert load_config(out) == plain
+    assert config_hash(load_config(out)) == config_hash(plain)
+
+
+def test_design_enters_the_analysis_hash():
+    base = PipelineConfig()
+    excl = apply_overrides(base, ["estimation.methods=gc,pdc"]).model_copy(
+        update={
+            "input": base.input.model_copy(
+                update={"exclude": (ExcludeEntry(sub="01", task="rest", reason="x"),)}
+            )
+        }
+    )
+    for cfg in (base, excl):
+        assert cfg.design is None
+        assert analysis_hash(cfg) == _hash_before_design(cfg)
+    design = DesignConfig(conditions=("MedOff", "MedOn"))
+    with_design = base.model_copy(update={"design": design})
+    assert analysis_hash(with_design) != analysis_hash(base)
+    longer = design.model_copy(update={"min_valid_seconds": 90.0})
+    assert analysis_hash(base.model_copy(update={"design": longer})) != analysis_hash(with_design)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"conditions": ("MedOff", "MedOn", "MedX")},
+        {"conditions": ("MedOn", "MedOn")},
+        {"conditions": ("MedOff", "MedOn"), "condition_entity": "acq", "combine_over": ("acq",)},
+        {"conditions": ("MedOff", "MedOn"), "combined_task_label": "pooled_1"},
+        {"conditions": ("MedOff", "MedOn"), "match_samples": "random"},
+        {"conditions": ("MedOff", "MedOn"), "shared_order": "min"},
+        {"conditions": ("MedOff", "MedOn"), "condition_entity": "ses"},
+        # beyond the brief's list: other R2 / label cases
+        {"conditions": ("MedOff",)},
+        {"conditions": ("Med-Off", "MedOn")},
+        {"conditions": ("", "MedOn")},
+        {"conditions": ("MedOff", "MedOn"), "combine_over": ("task", "task")},
+        {"conditions": ("MedOff", "MedOn"), "combine_over": ("ses",)},
+        {"conditions": ("MedOff", "MedOn"), "min_valid_seconds": 0},
+        {},  # conditions is required
+    ],
+)
+def test_design_validation(bad):
+    with pytest.raises(pydantic.ValidationError):
+        DesignConfig(**bad)
+    with pytest.raises(pydantic.ValidationError):
+        PipelineConfig.model_validate({"design": bad})
+
+
+def test_design_overrides_change_a_design_that_is_set():
+    cfg = PipelineConfig(design=DesignConfig(conditions=("MedOff", "MedOn")))
+    changed = apply_overrides(cfg, ["design.conditions=Off,On", "design.min_valid_seconds=30"])
+    assert changed.design == DesignConfig(conditions=("Off", "On"), min_valid_seconds=30.0)
+    # like estimation.freqs, the section is switched on or off in the file only
+    with pytest.raises(ValueError, match="is a section"):
+        apply_overrides(cfg, ["design=null"])
+    with pytest.raises(ValueError, match="design.min_valid_seconds"):
+        apply_overrides(PipelineConfig(), ["design.min_valid_seconds=30"])

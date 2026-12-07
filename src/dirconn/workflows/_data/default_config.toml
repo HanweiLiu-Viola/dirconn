@@ -83,3 +83,14 @@ long_table = true                      # write the long-format results table
 [execution]
 seed = 20261115
 fail_fast = false                      # stop at the first failing task
+
+# A paired design, unset by default: per subject, the recordings of each of two conditions are
+# concatenated into one unit, both cut to the same number of valid samples, fitted at one order:
+# [design]
+# condition_entity = "acq"             # entity naming the condition: "task", "acq" or "run"
+# conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
+# combine_over = ["task", "run"]       # entities pooled within a condition
+# combined_task_label = "pooled"       # task label of the pooled units
+# shared_order = "max"                 # the larger of the two selected orders
+# match_samples = "first"              # keep the first valid samples (only rule)
+# min_valid_seconds = 60.0             # skip a subject with less after the cut

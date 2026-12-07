@@ -31,6 +31,7 @@ __all__ = [
     "CORRECTION_METHODS",
     "SURROGATES",
     "ControlsConfig",
+    "DesignConfig",
     "EstimationConfig",
     "ExcludeEntry",
     "ExecutionConfig",
@@ -503,6 +504,80 @@ class ExecutionConfig(_Section):
     fail_fast: bool = False
 
 
+#: A BIDS label: letters and digits only.
+_BIDS_LABEL = re.compile(r"^[A-Za-z0-9]+$")
+
+_DesignEntity = Literal["task", "acq", "run"]
+
+
+class DesignConfig(_Section):
+    """A paired design: two conditions per subject, each pooled from several recordings.
+
+    The optional ``[design]`` section. Recordings of a subject that share a value of
+    ``condition_entity`` form one condition and are concatenated into one analysis unit;
+    the two conditions are then cut to the same number of valid samples and fitted with a
+    shared model order.
+
+    Parameters
+    ----------
+    condition_entity : {"task", "acq", "run"}
+        BIDS entity whose value names the condition. ``ses`` is not supported: it places the
+        design record.
+    conditions : tuple of (str, str)
+        The two condition values, distinct BIDS labels (letters and digits).
+    combine_over : tuple of {"task", "acq", "run"}
+        Entities whose values are pooled within a condition; no repeats, and not
+        ``condition_entity``.
+    combined_task_label : str
+        ``task`` label of the pooled units, a BIDS label.
+    shared_order : {"max"}
+        How the shared model order is taken from the two conditions' orders.
+    match_samples : {"first"}
+        How the conditions are cut to the same number of valid samples: the first ones are
+        kept.
+    min_valid_seconds : float
+        Fewest valid seconds a condition may have after the cut; a subject below it is skipped.
+    """
+
+    condition_entity: _DesignEntity = "acq"
+    conditions: tuple[str, str]
+    combine_over: tuple[_DesignEntity, ...] = ("task", "run")
+    combined_task_label: str = "pooled"
+    shared_order: Literal["max"] = "max"
+    match_samples: Literal["first"] = "first"
+    min_valid_seconds: float = Field(default=60.0, gt=0, allow_inf_nan=False)
+
+    @field_validator("conditions")
+    @classmethod
+    def _conditions_are_labels(cls, value: tuple[str, str]) -> tuple[str, str]:
+        bad = [c for c in value if not _BIDS_LABEL.match(c)]
+        if bad:
+            raise ValueError(f"conditions must be BIDS labels (letters and digits), got {bad}.")
+        if value[0] == value[1]:
+            raise ValueError(f"the two conditions must differ, got {list(value)}.")
+        return value
+
+    @field_validator("combined_task_label")
+    @classmethod
+    def _task_label_is_a_label(cls, value: str) -> str:
+        if not _BIDS_LABEL.match(value):
+            raise ValueError(
+                f"combined_task_label must be a BIDS label (letters and digits), got {value!r}."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _check(self) -> DesignConfig:
+        if len(set(self.combine_over)) != len(self.combine_over):
+            raise ValueError(f"combine_over has repeated entities: {list(self.combine_over)}.")
+        if self.condition_entity in self.combine_over:
+            raise ValueError(
+                f"combine_over must not contain the condition entity {self.condition_entity!r}; "
+                "recordings of different conditions are never pooled."
+            )
+        return self
+
+
 class PipelineConfig(_Section):
     """The full pipeline configuration.
 
@@ -512,6 +587,9 @@ class PipelineConfig(_Section):
         Must be 1.
     input, prepare, estimation, statistics, controls, output, execution
         The sections; see their classes.
+    design : DesignConfig or None
+        The optional paired design (``[design]``); ``None`` analyses every recording on its
+        own.
     """
 
     schema_version: int = _SCHEMA_VERSION
@@ -522,6 +600,9 @@ class PipelineConfig(_Section):
     controls: ControlsConfig = ControlsConfig()
     output: OutputConfig = OutputConfig()
     execution: ExecutionConfig = ExecutionConfig()
+    design: DesignConfig | None = None
+
+    _design_null = field_validator("design", mode="before")(_null_sentinel)
 
     @model_validator(mode="after")
     def _check(self) -> PipelineConfig:
@@ -683,13 +764,16 @@ def analysis_hash(cfg: PipelineConfig) -> str:
     -------
     str
         Digest over ``prepare``, ``estimation``, ``statistics`` and ``controls``, plus
-        ``input.exclude`` when it is not empty; the rest of ``input``, ``output`` and
-        ``execution`` leave it unchanged.
+        ``input.exclude`` when it is not empty and ``design`` when it is set; the rest of
+        ``input``, ``output`` and ``execution`` leave it unchanged. A configuration without
+        either keeps the digest it had before these keys existed.
     """
     dump = cfg.model_dump(mode="json")
     hashed = {k: dump[k] for k in ("prepare", "estimation", "statistics", "controls")}
     if cfg.input.exclude:
         hashed["input_exclude"] = dump["input"]["exclude"]
+    if cfg.design is not None:
+        hashed["design"] = dump["design"]
     return _digest(hashed)
 
 

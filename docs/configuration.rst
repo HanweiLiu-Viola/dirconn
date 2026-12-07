@@ -18,14 +18,16 @@ The file
 
 * **Sections.** ``[input]``, ``[prepare]`` (with ``[prepare.lock]``), ``[estimation]`` (with
   ``[estimation.bands]``, the optional ``[estimation.freqs]`` and one sub-table per method),
-  ``[statistics]``, ``[controls]``, ``[output]`` and ``[execution]``, plus the top-level
-  ``schema_version``.
+  ``[statistics]``, ``[controls]``, ``[output]``, ``[execution]`` and the optional ``[design]``,
+  plus the top-level ``schema_version``.
 * **No null in TOML.** TOML has no null value, so the nullable fields (``prepare.resample_hz`` and
   ``input.description``) are switched off with the string ``"null"`` (any case), in the file or with
   ``--set key=null``. The configuration that dirconn writes back (``dirconn.toml`` in the output)
   uses the same string. ``estimation.freqs`` is unset by default and is written back as
   ``freqs = "null"``; it is switched on (a ``[estimation.freqs]`` sub-table) or off in the file
-  only. ``--set estimation.freqs.<field>=...`` changes a grid that is set.
+  only. ``--set estimation.freqs.<field>=...`` changes a grid that is set. The same holds for the
+  ``[design]`` section: unset, it is written back as the top-level ``design = "null"``, and
+  ``--set design.<field>=...`` changes a design that is set.
 * **Per-method options.** A sub-table of ``[estimation]`` that is not one of its fields holds the
   keyword arguments of the estimator of that name:
 
@@ -52,7 +54,8 @@ Hashes
 
 ``config_hash`` (printed by ``validate-config`` and recorded in ``provenance.json``) is a digest of
 the whole configuration. ``analysis_hash`` covers only the sections that change the numbers:
-``prepare``, ``estimation``, ``statistics`` and ``controls``. It is part of every task key, and an
+``prepare``, ``estimation``, ``statistics`` and ``controls``, plus ``input.exclude`` when it is not
+empty and ``design`` when it is set. It is part of every task key, and an
 output directory refuses a run whose analysis hash or ``input`` section differ from the ones it was
 created with; ``output`` and ``execution`` may change between runs (see :doc:`usage`).
 
@@ -398,6 +401,75 @@ Run once per recording by its ``controls`` task.
      - Stop at the first failing task instead of recording it and going on. With ``--nprocs`` above
        1 the tasks run in batches of that size and the run stops after the batch with the failure.
 
+``[design]``: paired conditions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``design``
+   Optional section, unset by default (written back as ``design = "null"``). Unset, every
+   recording is analysed on its own. Set, the recordings of a subject are split into two
+   conditions by the value of ``design.condition_entity``; the recordings of one condition are
+   concatenated in file-name order into one unit (no lag window crosses a recording boundary), the
+   two units are cut to the same number of valid samples, and both are fitted at one shared model
+   order. The whole section is part of the analysis hash. For example:
+
+   .. code-block:: toml
+
+      [design]
+      condition_entity = "acq"
+      conditions = ["MedOff", "MedOn"]
+      combine_over = ["task", "run"]
+      combined_task_label = "pooled"
+      shared_order = "max"
+      match_samples = "first"
+      min_valid_seconds = 60
+
+   **Limitations.** Only two conditions and only the ``"first"`` rule for equal sample numbers are
+   supported. The condition entity and the pooled entities are taken from ``task``, ``acq`` and
+   ``run``; ``ses`` is not supported (pairing across sessions is not possible), since the session
+   places the design record.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 20 35
+
+   * - Field
+     - Type
+     - Default
+     - Meaning
+   * - ``design.condition_entity``
+     - ``"task"``, ``"acq"`` or ``"run"``
+     - ``"acq"``
+     - The BIDS entity whose value names the condition of a recording.
+   * - ``design.conditions``
+     - list of two strings
+     - required
+     - The two condition values, for example ``["MedOff", "MedOn"]``: exactly two, different, each
+       a BIDS label (letters and digits only).
+   * - ``design.combine_over``
+     - list of ``"task"``, ``"acq"``, ``"run"``
+     - ``["task", "run"]``
+     - Entities whose values are pooled into the unit of a condition. No entity twice, and never
+       ``condition_entity`` (recordings of different conditions are never pooled).
+   * - ``design.combined_task_label``
+     - string
+     - ``"pooled"``
+     - The ``task`` label of the pooled units, a BIDS label (letters and digits only).
+   * - ``design.shared_order``
+     - ``"max"``
+     - ``"max"``
+     - The model order used for both conditions: each condition selects its own order on the cut
+       data, and the larger of the two is used.
+   * - ``design.match_samples``
+     - ``"first"``
+     - ``"first"``
+     - How the conditions are cut to the same number of valid samples ``n_keep`` (the smaller of
+       the two): each keeps its first ``n_keep`` valid samples in time and the later ones are
+       marked invalid. The only rule supported.
+   * - ``design.min_valid_seconds``
+     - number > 0
+     - ``60.0``
+     - A subject whose ``n_keep`` is below this many seconds is skipped, with the reason recorded.
+
 The default file
 ----------------
 
@@ -491,3 +563,14 @@ every key:
    [execution]
    seed = 20261115
    fail_fast = false                      # stop at the first failing task
+
+   # A paired design, unset by default: per subject, the recordings of each of two conditions are
+   # concatenated into one unit, both cut to the same number of valid samples, fitted at one order:
+   # [design]
+   # condition_entity = "acq"             # entity naming the condition: "task", "acq" or "run"
+   # conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
+   # combine_over = ["task", "run"]       # entities pooled within a condition
+   # combined_task_label = "pooled"       # task label of the pooled units
+   # shared_order = "max"                 # the larger of the two selected orders
+   # match_samples = "first"              # keep the first valid samples (only rule)
+   # min_valid_seconds = 60.0             # skip a subject with less after the cut
