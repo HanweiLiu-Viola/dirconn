@@ -138,3 +138,37 @@ def test_methods_without_mask_support_refuse_multi_segment_data(rng):
     c = TimeSeries.concatenate([_part(rng, 400), _part(rng, 400)])
     with pytest.raises(ValueError, match="mask"):
         ImCoh().fit(c)  # supports_mask=False (methods/coherency.py)
+
+
+def test_with_valid_splits_a_segment_and_renumbers(rng):
+    c = TimeSeries.concatenate([_part(rng, 60), _part(rng, 40)])
+    v = c.effective_segments() >= 0
+    v[0, 10:20] = False
+    out = c.with_valid(v)
+    assert (out.segments[0, :10] == 0).all()
+    assert (out.segments[0, 10:20] == -1).all()
+    assert (out.segments[0, 20:60] == 1).all()
+    assert (out.segments[0, 60:] == 2).all()
+    assert np.array_equal(out.data, c.data)
+    assert out.history[-1] == {"step": "with_valid", "n_invalidated": 10}
+
+
+def test_with_valid_cannot_mark_samples_valid(rng):
+    v = np.ones(10, bool)
+    v[3:5] = False
+    ts = _part(rng, 10, valid=v)
+    with pytest.raises(ValueError, match="only mark"):
+        ts.with_valid(np.ones((1, 10), bool))
+
+
+def test_with_valid_without_segments_keeps_none(rng):
+    v = np.ones((1, 10), bool)
+    v[0, 2] = False
+    out = _part(rng, 10).with_valid(v)
+    assert out.segments is None
+    assert not out.valid[0, 2]
+    assert out.has_mask
+
+
+def test_with_valid_all_true_stores_no_mask(rng):
+    assert _part(rng, 10).with_valid(np.ones((1, 10), bool)).valid is None
