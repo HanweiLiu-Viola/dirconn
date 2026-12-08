@@ -301,6 +301,24 @@ def test_statistics_table_reads_block_size() -> None:
     assert statistics_table({}) == []
 
 
+def test_trgc_is_not_missing_when_gc_is_not_time_reversed(
+    make_pipeline_run: Callable[..., Any],
+) -> None:
+    config = SMALL_CONFIG + '\n[controls]\ntime_reversal_methods = ["ssgc"]\n'
+    run = make_pipeline_run("ssgc-reversal", config, max_units=1)
+    outputs = collect_subject(run.root, run.units[0].subject)
+    unit = outputs.units[0]
+    assert unit.control is None and set(unit.time_reversal) == {"ssgcrev", "ssgctr"}
+    errors = _keyed(subject_reportlets(outputs))["summary/errors"]
+    assert errors.status == "info"
+    assert errors.table is not None
+    trgc_rows = [row for row in errors.table if row["reportlet"].startswith("trgc/")]
+    assert {row["reportlet"] for row in trgc_rows} == {"trgc/matrix", "trgc/agreement"}
+    for row in trgc_rows:
+        assert row["reason"] == "gc is not in controls.time_reversal_methods", row
+        assert "controls task" not in row["reason"]
+
+
 def test_missing_outputs_are_reported_not_raised(
     make_pipeline_run: Callable[..., Any],
 ) -> None:

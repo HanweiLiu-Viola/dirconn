@@ -25,6 +25,15 @@ def _mark_reversed(conn: Connectivity) -> Connectivity:
     return conn.with_provenance(conn.provenance.with_step(_REVERSED_INPUT))
 
 
+def _at_order(cfg: EstimationConfig, method: str, forward: Estimate) -> EstimationConfig:
+    """Return ``cfg`` with the order of ``method`` fixed to the model order of ``forward``."""
+    order = forward.full.provenance.model_order
+    if order is None:
+        return cfg
+    params = {**cfg.params, method: {**cfg.params.get(method, {}), "order": int(order)}}
+    return cfg.model_copy(update={"params": params})
+
+
 def time_reversal_controls(
     ts: TimeSeries,
     cfg: EstimationConfig,
@@ -34,20 +43,23 @@ def time_reversal_controls(
     """Compute the time reversal of each of ``controls.time_reversal_methods``, in two layers.
 
     For each method ``m``, in configuration order, ``F = estimate(ts, m, cfg, selection)`` is
-    the fit on the record and ``R = estimate(reverse_time(ts), m, cfg, selection)`` the fit on
-    the record reversed in time, at the same order (the order is not selected again on the
-    reversed record). The contrast is ``time_reversed_contrast(F.full, R.full)``, reduced to
-    ``cfg.bands`` with ``cfg.reduce`` when ``m`` is frequency resolved. ``F`` is not returned:
-    it is the result ``desc-<m>`` of the method task when ``m`` is in ``cfg.methods`` (the fit
-    is deterministic).
+    the fit on the record and ``R = estimate(reverse_time(ts), m, cfg_R, selection)`` the fit on
+    the record reversed in time, where ``cfg_R`` is ``cfg`` with ``params[m]["order"]`` set to
+    F's model order: R is fitted at F's order also when ``[estimation.<m>]`` sets an order
+    criterion, as :class:`~dirconn.methods.time_reversal.TRGC` does (the order is not selected
+    again on the reversed record). The contrast is ``time_reversed_contrast(F.full, R.full)``,
+    reduced to ``cfg.bands`` with ``cfg.reduce`` when ``m`` is frequency resolved
+    (`PipelineConfig` allows only ``"mean"`` and ``"median"`` there, which keep it
+    antisymmetric). ``F`` is not returned: it is the result ``desc-<m>`` of the method task when
+    ``m`` is in ``cfg.methods`` (the fit is deterministic).
 
     Parameters
     ----------
     ts : TimeSeries
         The prepared record.
     cfg : EstimationConfig
-        Estimator parameters (``params[m]`` applies to both fits), bands, reduction and
-        excluded frequency ranges.
+        Estimator parameters (``params[m]`` applies to both fits, but for the order of R),
+        bands, reduction and excluded frequency ranges.
     controls : ControlsConfig
         ``time_reversal`` and ``time_reversal_methods``.
     selection : OrderSelection or None
@@ -68,7 +80,7 @@ def time_reversal_controls(
     out: list[tuple[str, Estimate]] = []
     for method in controls.time_reversal_methods:
         forward = estimate(ts, method, cfg, selection)
-        backward = estimate(reversed_ts, method, cfg, selection)
+        backward = estimate(reversed_ts, method, _at_order(cfg, method, forward), selection)
         backward = Estimate(
             method=backward.method,
             full=_mark_reversed(backward.full),

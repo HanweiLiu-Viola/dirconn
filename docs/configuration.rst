@@ -258,7 +258,8 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
    * - ``estimation.reduce``
      - ``"mean"``, ``"median"``, ``"max"`` or ``"peak_freq"``
      - ``"mean"``
-     - How a spectrum is reduced to the value of a band.
+     - How a spectrum is reduced to the value of a band. ``"max"`` and ``"peak_freq"`` are refused
+       when ``controls.time_reversal_methods`` holds ``ssgc`` (see there).
    * - ``estimation.exclude_freqs``
      - list of ``[low, high]`` in Hz
      - ``[]``
@@ -370,8 +371,12 @@ Run once per recording by its ``controls`` task.
        ``ssgc``). The contrast of ``gc`` is named ``desc-trgc`` and equals time-reversed Granger
        causality. Both fits use the method's ``[estimation.<m>]`` options, which may be given
        for a method listed here even when it is not in ``estimation.methods``; ``F`` is then
-       fitted in the ``controls`` task only and not written. Only methods that support time
-       reversal are accepted (``dirconn.methods.base.MethodInfo.supports_time_reversal``).
+       fitted in the ``controls`` task only and not written. ``R`` is always fitted at the model
+       order of ``F``, also when ``[estimation.<m>]`` sets an order criterion. Only methods that
+       support time reversal are accepted (``dirconn.methods.base.MethodInfo.supports_time_reversal``).
+       With ``ssgc`` (frequency resolved) in the list, ``estimation.reduce`` must be ``"mean"`` or
+       ``"median"``: ``"max"`` and ``"peak_freq"`` would not keep the contrast antisymmetric in its
+       bands, so such a configuration is refused.
    * - ``controls.spectral_range_check``
      - boolean
      - ``true``

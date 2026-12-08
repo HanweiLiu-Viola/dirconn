@@ -567,6 +567,41 @@ def test_ssgc_time_reversal_only_in_controls(pipeline_run_time_reversal: Any) ->
         assert {"step": "time_reversed_input"} in rev.provenance.history
 
 
+def test_rerun_skips_the_controls_task_marked_by_the_last_contrast(
+    pipeline_run_time_reversal: Any, tmp_path: Path
+) -> None:
+    run = pipeline_run_time_reversal
+    out = tmp_path / "out"
+    shutil.copytree(run.root.parent, out)  # the fixture's output stays untouched
+    again = _run_units(run.bids, out, run.cfg, run.units)
+    assert (again.summary.done, again.summary.skipped, again.summary.failed) == (0, 10, 0)
+    # the ssgctr sidecar (last contrast) marks the controls task as done, not trgc's
+    unit = run.units[0]
+    directory = unit_dir(again.root, unit.entities(), unit.datatype)
+    (directory / f"{unit.label()}_desc-ssgctr_conn.json").unlink()
+    third = _run_units(run.bids, out, run.cfg, run.units)
+    assert (third.summary.done, third.summary.skipped, third.summary.failed) == (1, 9, 0)
+    marker = directory / f"{unit.label()}_desc-ssgctr_conn.json"
+    assert result_task_key(marker) == _controls_key(unit, run.cfg)
+
+
+def test_reversed_fit_uses_the_forward_order() -> None:
+    # On these data AIC selects order 3 on the record and order 2 on its time reversal.
+    ts = _var3(seed=12, n_times=600)
+    cfg = EstimationConfig(order="bic", order_max=8, params={"gc": {"order": "aic"}})
+    sel = select_shared_order(ts, cfg)
+    forward = estimate(ts, "gc", cfg, sel).full
+    assert forward.provenance.model_order == 3
+    assert forward.provenance.parameters["order"] == "aic"
+    results = dict(time_reversal_controls(ts, cfg, ControlsConfig(), sel))
+    rev = results["gcrev"].full
+    assert rev.provenance.model_order == forward.provenance.model_order
+    assert rev.provenance.parameters["order"] == 3
+    # the contrast is that of the unchanged forward fit (desc-gc) and the reversed fit
+    expected = time_reversed_contrast(forward, rev)
+    assert np.array_equal(results["trgc"].full.values, expected.values, equal_nan=True)
+
+
 def _run_units(bids: Path, out: Path, cfg: PipelineConfig, units: list[InputUnit]) -> Run:
     resources = Resources(nprocs=1, omp_nthreads=1, mem_mb=None, work_dir=out / "work")
     summary = run_participant(

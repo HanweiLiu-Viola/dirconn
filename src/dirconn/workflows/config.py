@@ -337,8 +337,8 @@ class EstimationConfig(_Section):
         ``fmax`` or ``n_freqs`` in ``params``.
     params : dict of str to dict
         Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``. Each key
-        must be in ``methods`` or, with ``controls.time_reversal``, in
-        ``controls.time_reversal_methods``; `PipelineConfig` checks this.
+        must be a registry name, and in ``methods`` or, with ``controls.time_reversal``, in
+        ``controls.time_reversal_methods`` (`PipelineConfig` checks the latter).
     """
 
     methods: tuple[str, ...] = ("gc",)
@@ -396,8 +396,14 @@ class EstimationConfig(_Section):
                 raise ValueError(
                     f"exclude_freqs range must satisfy 0 <= lo < hi, got ({lo}, {hi})."
                 )
-        # params of methods outside `methods` are checked by PipelineConfig, which also knows
-        # controls.time_reversal_methods (R7)
+        # whether a params method is in `methods` is checked by PipelineConfig, which also knows
+        # controls.time_reversal_methods (R7); only unknown names are refused here
+        unknown_params = [m for m in self.params if m not in REGISTRY]
+        if unknown_params:
+            raise ValueError(
+                f"params given for unknown method(s) {unknown_params}; "
+                f"available: {sorted(REGISTRY)}."
+            )
         if "bands" in self.params.get("psi", {}):
             raise ValueError(
                 "psi takes its bands from estimation.bands; remove bands from [estimation.psi]."
@@ -475,7 +481,9 @@ class ControlsConfig(_Section):
         on the time-reversed record (``desc-<m>rev``) and contrasted with its fit on the record
         (``desc-<m>tr``; ``desc-trgc`` for gc). Each must be a method whose ``MethodInfo`` has
         ``supports_time_reversal`` (gc, ssgc); no repeats; not empty when ``time_reversal`` is
-        set. They need not be in ``estimation.methods``.
+        set. They need not be in ``estimation.methods``. For a frequency-resolved method (ssgc)
+        `PipelineConfig` requires ``estimation.reduce`` to be ``"mean"`` or ``"median"``, which
+        keep the contrast antisymmetric in its bands.
     spectral_range_check : bool
         Check that the requested bands lie within the usable spectral range.
     """
@@ -503,6 +511,11 @@ class ControlsConfig(_Section):
                 "set time_reversal = false to turn the control off."
             )
         return self
+
+
+#: Band reductions that keep an antisymmetric spectrum antisymmetric (``max`` of ``-x`` is
+#: ``-min x``, and ``peak_freq`` gives a frequency).
+_ANTISYMMETRIC_REDUCE: tuple[str, ...] = ("mean", "median")
 
 
 class OutputConfig(_Section):
@@ -648,6 +661,19 @@ class PipelineConfig(_Section):
                 f"params given for method(s) {stray} that are not in methods (nor in "
                 "controls.time_reversal_methods with controls.time_reversal set)."
             )
+        if self.controls.time_reversal and self.estimation.reduce not in _ANTISYMMETRIC_REDUCE:
+            banded = [
+                m
+                for m in self.controls.time_reversal_methods
+                if REGISTRY[m].info.frequency_resolved
+            ]
+            if banded:
+                raise ValueError(
+                    f"estimation.reduce = {self.estimation.reduce!r} does not keep the "
+                    f"time-reversed contrast of {banded} antisymmetric in its bands; use one of "
+                    f"{list(_ANTISYMMETRIC_REDUCE)}, or remove {banded} from "
+                    "controls.time_reversal_methods."
+                )
         fs = self.prepare.resample_hz
         if fs is not None:
             nyquist = fs / 2.0

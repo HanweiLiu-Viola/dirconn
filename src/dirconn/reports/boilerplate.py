@@ -442,7 +442,8 @@ def _tests(config: Mapping[str, Any], facts: Sequence[ResultFacts], numbering: _
 
 def _controls(config: Mapping[str, Any], numbering: _Numbering) -> str | None:
     parts: list[str] = []
-    if _option(config, "controls", "time_reversal"):
+    reversed_methods = _option(config, "controls", "time_reversal_methods") or ()
+    if _option(config, "controls", "time_reversal") and "gc" in reversed_methods:
         cls = REGISTRY.get(_CONTROL)
         cite = numbering.cite(cls.info.citations) if cls is not None else ""
         parts.append(

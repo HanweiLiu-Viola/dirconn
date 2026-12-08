@@ -106,6 +106,28 @@ def test_params_may_configure_a_time_reversal_method():
         )
 
 
+def test_params_for_an_unknown_method_is_rejected():
+    with pytest.raises(pydantic.ValidationError, match="nope"):
+        EstimationConfig(methods=("gc",), params={"nope": {"x": 1}})
+
+
+def test_reduce_keeps_frequency_resolved_contrasts_antisymmetric():
+    # max(-x) = -min(x) and peak_freq is a frequency: neither keeps a contrast antisymmetric
+    both = ControlsConfig(time_reversal_methods=("gc", "ssgc"))
+    for reduce in ("max", "peak_freq"):
+        with pytest.raises(pydantic.ValidationError, match="ssgc") as exc:
+            PipelineConfig(estimation=EstimationConfig(reduce=reduce), controls=both)
+        assert "mean" in str(exc.value) and "median" in str(exc.value)
+    # gc is not frequency resolved; the time reversal off; mean and median keep the antisymmetry
+    PipelineConfig(estimation=EstimationConfig(reduce="max"))
+    PipelineConfig(
+        estimation=EstimationConfig(reduce="max"),
+        controls=ControlsConfig(time_reversal=False, time_reversal_methods=("ssgc",)),
+    )
+    for reduce in ("mean", "median"):
+        PipelineConfig(estimation=EstimationConfig(reduce=reduce), controls=both)
+
+
 def test_band_above_nyquist_is_rejected():
     with pytest.raises(pydantic.ValidationError, match="Nyquist") as exc:
         PipelineConfig(

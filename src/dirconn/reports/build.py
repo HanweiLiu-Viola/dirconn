@@ -870,8 +870,12 @@ def _missing_rows(subject: SubjectOutputs, unit: UnitOutputs) -> list[dict[str, 
             key = f"{unit.label}:{method}"
             rows.append(row(f"{method}/*", "task failed" if key in failed else "not run", key))
     if unit.control is None:
+        reversed_methods = _cfg(config, "controls", "time_reversal_methods")
         if _cfg(config, "controls", "time_reversal") is False:
             reason, key = "time_reversal is off", ""
+        elif isinstance(reversed_methods, list) and "gc" not in reversed_methods:
+            # a configuration without the key (0.2) reverses gc only, its default
+            reason, key = "gc is not in controls.time_reversal_methods", ""
         else:
             key = f"{unit.label}:controls"
             reason = "controls task failed" if key in failed else "controls task failed or not run"
