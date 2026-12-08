@@ -21,6 +21,7 @@ file system error before the tasks ran; 3 BIDS validation failed.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -191,6 +192,42 @@ def _output_location_error(bids_dir: Path, out_dir: Path) -> str | None:
     return None
 
 
+#: Keys of ``--bids-filter-file`` that select recordings within a subject and session.
+_WITHIN_SUBJECT_KEYS = ("task", "acquisition", "run")
+
+
+def _design_filter_error(args: argparse.Namespace) -> str | None:
+    """Return why the input filters may not be used with ``[design]``, or ``None``.
+
+    A design pools a subject's recordings over task, acquisition and run; a filter on them would
+    write a different pooling to the same pooled files. A filter file that cannot be read is
+    left to the input discovery, which reports it.
+    """
+    given = [
+        option
+        for option, value in (("--task-id", args.task_id), ("--run-id", args.run_id))
+        if value is not None
+    ]
+    if args.bids_filter_file is not None:
+        try:
+            data = json.loads(Path(args.bids_filter_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            given += [
+                f"{key!r} in --bids-filter-file" for key in _WITHIN_SUBJECT_KEYS if key in data
+            ]
+    if not given:
+        return None
+    return (
+        f"{', '.join(given)} cannot be used with a [design] section: the design pools the "
+        "recordings of each subject and session over task, acquisition and run, and a filter "
+        "on them would change what is pooled into the same files. Select inputs with "
+        "--participant-label, --session-id or the subject and session keys of "
+        "--bids-filter-file."
+    )
+
+
 def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
     """Run the participant level; requires the ``app`` extra."""
     from dirconn.io.derivatives import derivative_root
@@ -208,6 +245,11 @@ def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
         for message in config_errors(exc):
             error(f"--set: {message}")
         return 2
+    if cfg.design is not None:
+        problem = _design_filter_error(args)
+        if problem is not None:
+            error(problem)
+            return 2
 
     bids_dir = args.bids_dir.resolve()
     out_dir = args.out_dir.resolve()
