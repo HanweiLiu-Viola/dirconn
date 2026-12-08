@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import dataclasses
 import json
 import logging
@@ -28,6 +29,7 @@ from dirconn.workflows.design import (
     read_channel_units,
 )
 from dirconn.workflows.inputs import InputUnit
+from dirconn.workflows.participant import plan_tasks
 from dirconn.workflows.steps.prepare import NoValidSamplesError
 
 SF = 256.0
@@ -257,8 +259,14 @@ def test_too_little_valid_data_skips_the_subject():
     (plan,) = result.plans
     assert plan.skipped is not None
     assert plan.skipped.startswith("too little valid data")
-    assert plan.skipped == "too little valid data: 59.9 s < 60 s"
+    assert plan.skipped == "too little valid data: 59.8 s < 60 s"  # 59.898 s, floored
     assert result.units == []
+
+    # just below the minimum: the seconds are floored, never rounded up to the minimum
+    units, table = pair(n_on=int(59.96 * 256))
+    result = plan_design(units, config(), lookup(table), channel_units=same_units)
+    (plan,) = result.plans
+    assert plan.skipped == "too little valid data: 59.9 s < 60 s"
 
     units, table = pair(n_on=60 * 256)
     result = plan_design(units, config(), lookup(table), channel_units=same_units)
@@ -355,6 +363,18 @@ def test_a_failing_member_skips_only_its_subject(caplog):
     assert {u.subject for u in result.units} == {"02"}
     assert any("boom" in r.getMessage() for r in caplog.records)
 
+    # the record of the failed group still names the recordings involved, without counts
+    data = by_subject["01"].to_dict()
+    json.dumps(data, sort_keys=True, allow_nan=False)
+    assert [c["Condition"] for c in data["Conditions"]] == [OFF, ON]
+    for cond, member in zip(data["Conditions"], units1, strict=True):
+        (record,) = cond["Members"]
+        assert record["Label"] == member.label()
+        assert record["Sha256"] == member.sha256
+        assert record["NTimes"] is None
+        assert record["NValid"] is None
+        assert cond["NValidBefore"] is None
+
     with pytest.raises(RuntimeError, match="boom"):
         plan_design(units, config(fail_fast=True), lookup(table), channel_units=same_units)
 
@@ -434,9 +454,24 @@ def test_pooled_sha256_covers_both_conditions():
         [units[0], changed_on], config(order=2), lookup(table), channel_units=same_units
     )
     assert the_unit(first, OFF).sha256 != the_unit(second, OFF).sha256
-    assert the_unit(first, OFF).sha256 == the_unit(first, ON).sha256  # one digest per group
+    # the two conditions of a group are two units: their digests (and task keys) must differ
+    assert the_unit(first, OFF).sha256 != the_unit(first, ON).sha256
     again = plan_design(units, config(order=2), lookup(table), channel_units=same_units)
     assert the_unit(first, OFF).sha256 == the_unit(again, OFF).sha256
+
+
+def test_plan_tasks_gives_the_two_conditions_distinct_keys():
+    units1, table = pair(sub="01")
+    units2, table2 = pair(sub="02")
+    table.update(table2)
+    cfg = config(order=2)
+    result = plan_design(units1 + units2, cfg, lookup(table), channel_units=same_units)
+    assert len(result.units) == 4
+
+    tasks = plan_tasks(result.units, cfg)  # type: ignore[arg-type]
+    keys = [task.key for task in tasks]
+    assert len(tasks) == 4 * (1 + len(cfg.estimation.methods))
+    assert len(set(keys)) == len(keys)
 
 
 def test_members_are_concatenated_in_discovery_order():
@@ -493,3 +528,8 @@ def test_read_channel_units_reads_the_tsv(tmp_path):
     tsv.write_text("name\ttype\nSTN-L\tDBS\n", encoding="utf-8")
     assert read_channel_units(unit) == (("STN-L", "DBS", None),)
     assert read_channel_units(dataclasses.replace(unit, files=(data,))) is None
+
+    # a byte order mark (common in files written by spreadsheet programs) is not part of "name"
+    tsv.write_text("\ufeffname\ttype\tunits\nSTN-L\tDBS\tV\n", encoding="utf-8")
+    assert tsv.read_bytes().startswith(codecs.BOM_UTF8)
+    assert read_channel_units(unit) == (("STN-L", "DBS", "V"),)

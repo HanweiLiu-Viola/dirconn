@@ -7,6 +7,11 @@ the same number of valid samples (the first ones are kept) and fitted with one m
 largest of the orders selected on each condition. Every decision is kept in a `DesignPlan`, which
 the participant run writes as the design record.
 
+Only a recording without the condition entity, or with a value outside ``design.conditions``, is
+outside the design: it is listed in ``DesignResult.ignored`` and never prepared. A recording of a
+design condition that cannot be pooled (for example an epoched one) skips its whole group with a
+reason (``"incompatible: segmentation: ..."``); it is not ignored.
+
 This module reads no BIDS data itself: the prepared series and the ``channels.tsv`` columns come
 from callables, so the planning can be tested without files.
 """
@@ -16,6 +21,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import logging
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -107,7 +113,8 @@ def read_channel_units(unit: InputUnit) -> ChannelUnits | None:
     tsv = next((f for f in unit.files if Path(f).name.endswith("_channels.tsv")), None)
     if tsv is None:
         return None
-    with Path(tsv).open(encoding="utf-8", newline="") as handle:
+    # utf-8-sig: a byte order mark would otherwise become part of the first column name
+    with Path(tsv).open(encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     return tuple((row["name"], row.get("type"), row.get("units")) for row in rows)
 
@@ -124,17 +131,18 @@ class MemberRecord:
         Its entities (`InputUnit.entities`).
     sha256 : str
         Digest of its files.
-    n_times : int
-        Samples of the prepared record.
-    n_valid : int
-        Valid samples of the prepared record.
+    n_times : int or None
+        Samples of the prepared record; ``None`` when the planning stopped before it was
+        prepared.
+    n_valid : int or None
+        Valid samples of the prepared record; ``None`` as for ``n_times``.
     """
 
     label: str
     entities: dict[str, str]
     sha256: str
-    n_times: int
-    n_valid: int
+    n_times: int | None
+    n_valid: int | None
 
 
 @dataclass(frozen=True)
@@ -146,11 +154,14 @@ class ConditionRecord:
     condition : str
         The condition value.
     members : tuple of MemberRecord
-        The recordings concatenated, in discovery order.
+        The recordings concatenated, in discovery order. When the planning stopped before
+        preparing (a missing condition, an error), every recording of the condition, without
+        counts.
     dropped : tuple of dict
         Recordings left out, each ``{"label": ..., "reason": ...}``.
-    n_valid_before : int
-        Valid samples of all members together, before the cut.
+    n_valid_before : int or None
+        Valid samples of all members together, before the cut; ``None`` when the members were
+        not prepared.
     n_valid_after : int or None
         Valid samples after the cut (``n_keep``); ``None`` when the group was skipped first.
     order : int or None
@@ -161,7 +172,7 @@ class ConditionRecord:
     condition: str
     members: tuple[MemberRecord, ...]
     dropped: tuple[dict[str, str], ...]
-    n_valid_before: int
+    n_valid_before: int | None
     n_valid_after: int | None
     order: int | None
 
@@ -186,8 +197,7 @@ class DesignPlan:
     sfreq : float or None
         Sampling rate of the prepared members; ``None`` when no member was prepared.
     conditions : tuple of ConditionRecord
-        One record per condition, in the order of ``design.conditions``; empty when an error
-        stopped the planning.
+        One record per condition, in the order of ``design.conditions``.
     compatibility : str or None
         ``None`` when the members are compatible, else what differs.
     n_keep : int or None
@@ -289,8 +299,10 @@ class PooledUnit:
     files : tuple of Path
         The files of all members.
     sha256 : str
-        Digest over the ``sha256`` of every recording of the group, both conditions: a change
-        of any of them changes ``n_keep`` and the shared order, so both units are recomputed.
+        Digest over the condition and the ``sha256`` of every recording of the group, both
+        conditions: a change of any recording changes ``n_keep`` and the shared order, so both
+        units are recomputed, and the two units of a group still have different digests (and
+        so different task keys).
     n_keep : int
         Valid samples kept.
     shared_order : int
@@ -453,8 +465,38 @@ def _check_compatibility(
     return None
 
 
-def _group_digest(units: Sequence[InputUnit]) -> str:
-    return hashlib.sha256("".join(u.sha256 for u in units).encode()).hexdigest()
+def _unit_digest(condition: str, group_units: Sequence[InputUnit]) -> str:
+    """Digest of one condition's pooled unit over every recording of its group."""
+    material = condition + "\x1f" + "".join(u.sha256 for u in group_units)
+    return hashlib.sha256(material.encode()).hexdigest()
+
+
+def _unprepared_records(
+    members: Sequence[InputUnit], design: DesignConfig
+) -> tuple[ConditionRecord, ...]:
+    """Return the records of a group whose planning stopped before preparing its members."""
+    entity = design.condition_entity
+    return tuple(
+        ConditionRecord(
+            condition=c,
+            members=tuple(
+                MemberRecord(
+                    label=u.label(),
+                    entities=u.entities(),
+                    sha256=u.sha256,
+                    n_times=None,
+                    n_valid=None,
+                )
+                for u in members
+                if u.entities()[entity] == c
+            ),
+            dropped=(),
+            n_valid_before=None,
+            n_valid_after=None,
+            order=None,
+        )
+        for c in design.conditions
+    )
 
 
 def plan_design(
@@ -546,7 +588,7 @@ def plan_design(
                 subject=group["sub"],
                 session=group.get("ses"),
                 sfreq=None,
-                conditions=(),
+                conditions=_unprepared_records(members, design),
                 compatibility=None,
                 n_keep=None,
                 shared_order=None,
@@ -605,7 +647,9 @@ def _plan_group(
 
     for condition, found in by_condition.items():
         if not found:
-            return skip(f"missing condition {condition}")
+            return skip(
+                f"missing condition {condition}", records=_unprepared_records(members, design)
+            )
 
     ready: list[tuple[InputUnit, TimeSeries]] = []  # discovery order, both conditions
     kept: dict[str, list[tuple[InputUnit, TimeSeries]]] = {c: [] for c in design.conditions}
@@ -642,7 +686,7 @@ def _plan_group(
                     condition=c,
                     members=member_records,
                     dropped=tuple(dropped[c]),
-                    n_valid_before=sum(m.n_valid for m in member_records),
+                    n_valid_before=sum(_n_valid(ts) for _, ts in kept[c]),
                     n_valid_after=n_after,
                     order=None if orders is None else orders[c],
                 )
@@ -665,7 +709,9 @@ def _plan_group(
     }
     n_keep = min(_n_valid(ts) for ts in concat.values())
     if n_keep < design.min_valid_seconds * sfreq:
-        reason = f"too little valid data: {n_keep / sfreq:.1f} s < {design.min_valid_seconds:g} s"
+        # floored, so a group just below the minimum never reads "60.0 s < 60 s"
+        have = math.floor(n_keep / sfreq * 10) / 10
+        reason = f"too little valid data: {have:.1f} s < {design.min_valid_seconds:g} s"
         return skip(reason, sfreq, records())
 
     cut = {c: keep_first_valid(ts, n_keep) for c, ts in concat.items()}
@@ -691,7 +737,7 @@ def _plan_group(
         criterion=criterion,
         skipped=None,
     )
-    digest = _group_digest([u for c in design.conditions for u in by_condition[c]])
+    group_units = [u for c in design.conditions for u in by_condition[c]]
     units = [
         PooledUnit(
             subject=group["sub"],
@@ -702,7 +748,7 @@ def _plan_group(
             datatype=members[0].datatype,
             level=members[0].level,
             files=tuple(f for u, _ in kept[c] for f in u.files),
-            sha256=digest,
+            sha256=_unit_digest(c, group_units),
             n_keep=n_keep,
             shared_order=shared_order,
             selection=selection,
