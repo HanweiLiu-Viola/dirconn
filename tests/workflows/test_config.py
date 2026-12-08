@@ -399,6 +399,7 @@ def test_freq_grid_never_ends_above_stop(grid):
     assert values[-1] <= stop
     assert values[-1] == stop
     assert values.size == round((stop - start) / step) + 1
+    assert (np.diff(values) > 0).all()  # the clamp never repeats stop
 
 
 def test_bands_must_lie_inside_the_grid():

@@ -488,6 +488,7 @@ def test_sidecars_carry_node_regions(pipeline_run: Any) -> None:
         regions = {ch.name: ch.region for ch in raw.channels}
         hemispheres = {ch.name: ch.hemisphere for ch in raw.channels}
         assert any(r is not None for r in regions.values()), unit.label()
+        assert any(h is not None for h in hemispheres.values()), unit.label()
         directory = unit_dir(pipeline_run.root, unit.entities(), unit.datatype)
         paths = sorted(directory.glob(f"{unit.label()}_desc-*_conn.json"))
         assert paths, unit.label()
@@ -495,6 +496,7 @@ def test_sidecars_carry_node_regions(pipeline_run: Any) -> None:
             meta = json.loads(path.read_text(encoding="utf-8"))
             assert meta["NodeRegions"] == [regions[n] for n in meta["NodeLabels"]], path
             assert meta["NodeHemispheres"] == [hemispheres[n] for n in meta["NodeLabels"]], path
+            assert any(h is not None for h in meta["NodeHemispheres"]), path
             assert "Design" not in meta, path
             checked += 1
     assert checked >= len(pipeline_run.units)
