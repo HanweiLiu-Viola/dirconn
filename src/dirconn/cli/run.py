@@ -261,7 +261,7 @@ def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
         error(problem)
         return 2
     if args.resource_monitor:
-        _warn("--resource-monitor is not implemented in dirconn 0.2.0; ignored")
+        _warn("--resource-monitor is not implemented; ignored")
     if not args.skip_bids_validation:
         code = _bids_validation(bids_dir)
         if code is not None:
