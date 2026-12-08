@@ -637,7 +637,9 @@ class PipelineConfig(_Section):
     design : DesignConfig or None
         The optional paired design (``[design]``); ``None`` analyses every recording on its
         own. With a design, ``[estimation.<m>]`` may not set ``order`` for an estimator with an
-        ``order`` field: both conditions are fitted at the design's shared order.
+        ``order`` field: both conditions are fitted at the design's shared order. Nor may
+        ``estimation.methods`` or ``controls.time_reversal_methods`` name a method without mask
+        support (``MethodInfo.supports_mask``): a pooled series always carries a mask.
     """
 
     schema_version: int = _SCHEMA_VERSION
@@ -692,6 +694,17 @@ class PipelineConfig(_Section):
                     f"{tables}: with [design] both conditions are fitted at the design's shared "
                     "order (selected by estimation.order, or estimation.order itself when fixed); "
                     f"remove {tables}."
+                )
+            used = list(self.estimation.methods)
+            if self.controls.time_reversal:
+                used += [m for m in self.controls.time_reversal_methods if m not in used]
+            maskless = [m for m in used if not REGISTRY[m].info.supports_mask]
+            if maskless:
+                raise ValueError(
+                    f"method(s) {maskless} do not support masked samples, but with [design] "
+                    "every pooled series carries a mask (the boundaries between the concatenated "
+                    "recordings, and the samples after the first n_keep valid ones); remove "
+                    f"{maskless} from estimation.methods and controls.time_reversal_methods."
                 )
         fs = self.prepare.resample_hz
         if fs is not None:

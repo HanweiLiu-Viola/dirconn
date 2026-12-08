@@ -454,7 +454,11 @@ writes are described in :doc:`outputs`.
    places the design record.
 
    **With the other settings.** ``[estimation.<method>]`` may not set ``order`` for a method that
-   has one (a configuration error): both conditions are fitted at the design's shared order. Inputs
+   has one (a configuration error): both conditions are fitted at the design's shared order.
+   ``estimation.methods`` and ``controls.time_reversal_methods`` may only name methods that
+   support masked samples (a configuration error names the others: ``imcoh``, ``mtgc``, ``psi``,
+   ``te``, ``pcmci``, ``adtf``, ``tpdc`` and ``wdtf``): a pooled series always carries a mask,
+   at the boundaries between its recordings and after its first ``n_keep`` valid samples. Inputs
    can be selected by subject and session only (see :doc:`usage`). A subject whose recordings
    cannot be read or planned is skipped and counts as a failed task (exit code 1, with
    ``crash-design-<plan label>.txt`` in the run directory); with ``execution.fail_fast`` the run

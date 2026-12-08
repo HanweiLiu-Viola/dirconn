@@ -573,6 +573,19 @@ def test_design_refuses_a_per_method_order(method):
     )
 
 
+def test_design_refuses_methods_without_mask_support():
+    # Ruling 22: a pooled series always carries a mask (segments, the cut to n_keep)
+    design = {"conditions": ["MedOff", "MedOn"]}
+    data = {"estimation": {"methods": ["gc", "psi", "imcoh"]}}
+    PipelineConfig.model_validate(data)  # fine without a design
+    with pytest.raises(pydantic.ValidationError, match="mask") as exc:
+        PipelineConfig.model_validate({**data, "design": design})
+    message = str(exc.value)
+    assert "psi" in message and "imcoh" in message
+    assert "'gc'" not in message
+    PipelineConfig.model_validate({"estimation": {"methods": ["gc", "ssgc"]}, "design": design})
+
+
 def test_design_overrides_change_a_design_that_is_set():
     cfg = PipelineConfig(design=DesignConfig(conditions=("MedOff", "MedOn")))
     changed = apply_overrides(cfg, ["design.conditions=Off,On", "design.min_valid_seconds=30"])

@@ -83,12 +83,13 @@ All notable changes to dirconn are listed here. The format follows
   therefore change and every task of an existing output directory runs again; its stored
   `dirconn.toml` still passes the configuration check.
 - With `[design]`: an `order` in `[estimation.<m>]` is refused (both conditions use the shared
-  order); `--task-id`, `--run-id` and the `task`, `acquisition` and `run` keys of the filter file
+  order), and so is a method without mask support (`imcoh`, `mtgc`, `psi`, `te`, `pcmci`, `adtf`,
+  `tpdc`, `wdtf`) in `estimation.methods` or `controls.time_reversal_methods`, since a pooled series
+  always carries a mask; `--task-id`, `--run-id` and the `task`, `acquisition` and `run` keys of the filter file
   stop the command with exit code 2; a group that cannot be read or planned counts as a failed
   task (exit code 1, `crash-design-<plan label>.txt`), and with `execution.fail_fast` the run stops
   before any task; a change of a design record runs every pooled unit of that subject and session
   again.
-
 - Sensor-level recordings read by `dirconn-bids` mark bad annotations with the interval rule above
   instead of MNE's `reject_by_annotation`, which rounds both ends and matches `bad` in any case. A
   bad interval whose ends are not on the sample grid can mask one more sample at each end, and
