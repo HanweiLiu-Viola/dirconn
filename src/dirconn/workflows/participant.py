@@ -52,6 +52,7 @@ from dirconn.workflows import executor
 from dirconn.workflows._cache import load_timeseries, save_timeseries
 from dirconn.workflows.config import (
     DesignConfig,
+    ExcludeEntry,
     PipelineConfig,
     analysis_hash,
     config_hash,
@@ -326,17 +327,26 @@ def design_record_path(root: Path, subject: str, session: str | None) -> Path:
     return path / f"{name}_design.json"
 
 
-def _design_record_text(plans: Sequence[DesignPlan], analysis_hash: str) -> str:
+def _design_record_text(
+    plans: Sequence[DesignPlan], analysis_hash: str, excluded: Sequence[ExcludeEntry]
+) -> str:
     record = {
         "AnalysisHash": analysis_hash,
         "DirconnVersion": DIRCONN_VERSION,
+        "Excluded": sorted(
+            ({"Label": e.label(), "Reason": e.reason} for e in excluded),
+            key=lambda item: (item["Label"], item["Reason"]),
+        ),
         "Plans": [plan.to_dict() for plan in sorted(plans, key=lambda p: p.label)],
     }
     return json.dumps(record, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
 def write_design_record(
-    root: Path, plans: Sequence[DesignPlan], analysis_hash: str
+    root: Path,
+    plans: Sequence[DesignPlan],
+    analysis_hash: str,
+    excluded: Sequence[ExcludeEntry] = (),
 ) -> tuple[Path, str]:
     """Write the design record of one subject and session.
 
@@ -348,6 +358,8 @@ def write_design_record(
         Every plan of the subject and session, skipped ones included.
     analysis_hash : str
         ``analysis_hash`` of the run's configuration.
+    excluded : sequence of ExcludeEntry
+        The ``input.exclude`` entries of this subject and session.
 
     Returns
     -------
@@ -363,10 +375,11 @@ def write_design_record(
 
     Notes
     -----
-    The record is ``{"AnalysisHash", "DirconnVersion", "Plans"}``, the plans sorted by their
-    label (`DesignPlan.to_dict`), written as JSON with sorted keys, an indent of 2 and LF line
-    endings, without a time stamp: the same plans give the same bytes. It is written
-    atomically every time, also when unchanged.
+    The record is ``{"AnalysisHash", "DirconnVersion", "Excluded", "Plans"}``: ``Excluded``
+    the ``{"Label", "Reason"}`` of every entry of ``excluded`` (``[]`` when none), the plans
+    (`DesignPlan.to_dict`), both sorted by their label, written as JSON with sorted keys, an
+    indent of 2 and LF line endings, without a time stamp: the same plans and exclusions give
+    the same bytes. It is written atomically every time, also when unchanged.
     """
     keys = {(plan.subject, plan.session) for plan in plans}
     if len(keys) != 1:
@@ -374,7 +387,7 @@ def write_design_record(
             f"A design record holds the plans of one subject and session, got {sorted(keys)}."
         )
     ((subject, session),) = keys
-    text = _design_record_text(plans, analysis_hash)
+    text = _design_record_text(plans, analysis_hash, excluded)
     path = design_record_path(root, subject, session)
     _write_atomic(path, text, newline="\n")
     return path, hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -785,7 +798,9 @@ def _apply_design(
     written: dict[str, tuple[str, str]] = {}  # plan label -> (record path, sha256)
     copies: dict[str, Any] = {}
     for key in sorted(by_record):
-        path, sha = write_design_record(root, by_record[key], digest)
+        subject, session = key
+        excluded = [e for e in cfg.input.exclude if e.sub == subject and (e.ses or "") == session]
+        path, sha = write_design_record(root, by_record[key], digest, excluded)
         rel = path.relative_to(root).as_posix()
         copies[rel] = json.loads(path.read_text(encoding="utf-8"))
         for plan in by_record[key]:

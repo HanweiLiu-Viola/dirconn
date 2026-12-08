@@ -147,7 +147,13 @@ def run(bids: Path, out: Path, toml: str) -> Run:
     config_path = out.parent / f"{out.name}-config.toml"
     config_path.write_text(toml, encoding="utf-8")
     cfg = load_config(config_path)
-    units = discover(bids, level=cfg.input.level, datatypes=cfg.input.datatypes, description="DK")
+    units = discover(
+        bids,
+        level=cfg.input.level,
+        datatypes=cfg.input.datatypes,
+        description="DK",
+        excluded_recordings=cfg.input.exclude,
+    )
     logger = logging.getLogger("dirconn")
     state = (list(logger.handlers), logger.level, logger.propagate)
     try:
@@ -217,7 +223,8 @@ def test_pooled_results_are_written_per_condition(design_run: Run) -> None:
 
 def test_design_record_is_found_from_the_derivatives(design_run: Run) -> None:
     record = load(design_run.root / "sub-01" / "sub-01_design.json")
-    assert set(record) == {"AnalysisHash", "DirconnVersion", "Plans"}
+    assert set(record) == {"AnalysisHash", "DirconnVersion", "Excluded", "Plans"}
+    assert record["Excluded"] == []
     assert record["AnalysisHash"] == analysis_hash(design_run.cfg)
     (plan,) = record["Plans"]
     assert plan["Skipped"] is None
@@ -237,6 +244,33 @@ def test_design_record_is_found_from_the_derivatives(design_run: Run) -> None:
     skipped = load(design_run.root / "sub-02" / "sub-02_design.json")
     (plan_02,) = skipped["Plans"]
     assert plan_02["Skipped"].startswith("too little valid data")
+
+
+def test_design_record_lists_the_exclusions_of_its_subject(dataset: Path, tmp_path: Path) -> None:
+    # spec B1.2/B2.3 (Ruling 21): the input.exclude entries of the subject and session, sorted
+    # by label; both MedOff recordings of sub-01 are left out, so its plan is skipped
+    exclude = """
+[[input.exclude]]
+sub = "01"
+task = "rest"
+acq = "MedOff"
+reason = "drowsy"
+
+[[input.exclude]]
+sub = "01"
+task = "hold"
+acq = "MedOff"
+reason = "noisy"
+"""
+    result = run(dataset, tmp_path / "out", design_config() + exclude)
+    record = load(result.root / "sub-01" / "sub-01_design.json")
+    assert record["Excluded"] == [
+        {"Label": "sub-01_task-hold_acq-MedOff", "Reason": "noisy"},
+        {"Label": "sub-01_task-rest_acq-MedOff", "Reason": "drowsy"},
+    ]
+    (plan,) = record["Plans"]
+    assert plan["Skipped"].startswith("missing condition")
+    assert load(result.root / "sub-02" / "sub-02_design.json")["Excluded"] == []
 
 
 def test_sidecar_design_points_at_the_record(design_run: Run) -> None:

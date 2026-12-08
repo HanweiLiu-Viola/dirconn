@@ -273,8 +273,10 @@ The design record
 Every run writes one design record per subject and session,
 ``sub-XX/sub-XX_design.json`` or ``sub-XX/ses-YY/sub-XX_ses-YY_design.json``, before any task
 runs, with every plan of that subject and session, skipped ones included. It is a JSON object with
-``AnalysisHash`` (the configuration's analysis hash), ``DirconnVersion`` and ``Plans``, the plans
-sorted by their ``Label``. It is written atomically with sorted keys, an indent of 2 and LF line
+``AnalysisHash`` (the configuration's analysis hash), ``DirconnVersion``, ``Excluded`` (the
+recordings of this subject and session left out by ``input.exclude``, each with ``Label`` and
+``Reason``, sorted by ``Label``; ``[]`` when none) and ``Plans``, the plans sorted by their
+``Label``. It is written atomically with sorted keys, an indent of 2 and LF line
 endings and holds no time stamp, so the same plans give the same bytes on every platform; the
 ``Design.Sha256`` of the sidecars is the digest of these bytes. Each plan has the keys
 

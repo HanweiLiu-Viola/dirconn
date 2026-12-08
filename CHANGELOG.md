@@ -42,7 +42,8 @@ All notable changes to dirconn are listed here. The format follows
   recordings outside the design are not analysed and are listed in `provenance.json` under
   `design`. The whole section is part of the analysis hash. Without it nothing changes.
 - The design record `sub-XX[/ses-YY]/sub-XX[_ses-YY]_design.json`: `AnalysisHash`,
-  `DirconnVersion` and the `Plans` of the subject and session sorted by `Label`, each with its
+  `DirconnVersion`, `Excluded` (the `input.exclude` entries of the subject and session, with `Label`
+  and `Reason`) and the `Plans` of the subject and session sorted by `Label`, each with its
   members, dropped recordings, valid samples (and seconds) before and after the cut, the orders,
   `n_keep`, the shared order and the reason a plan was skipped; byte for byte the same for the same
   plans. A copy goes to `logs/run-*/design.json`.
