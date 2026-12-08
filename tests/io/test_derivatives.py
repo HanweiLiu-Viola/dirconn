@@ -293,6 +293,20 @@ def test_antisymmetric_values_keep_their_sign(tmp_path):
     assert meta["Antisymmetric"] is True
 
 
+@pytest.mark.parametrize("method", ["psi", "trgc"])
+def test_antisymmetric_description_speaks_of_net_flow(tmp_path, method):
+    conn = _signed(method)
+    meta = json.loads(
+        _write(tmp_path, [], {"broadband": conn}, conn=conn).json.read_text(encoding="utf-8")
+    )
+    assert meta["Description"] == (
+        f"{method} connectivity; values[i, j] is the net flow from NodeLabels[i] to "
+        "NodeLabels[j] (values[j, i] = -values[i, j])."
+    )
+    plain = json.loads(_write(tmp_path / "gc", [], {"theta": _band(1)}).json.read_text("utf-8"))
+    assert "is the influence of NodeLabels[i] on NodeLabels[j]" in plain["Description"]
+
+
 def test_signed_but_not_antisymmetric_method(tmp_path):
     v = np.array([[0.0, -0.6, 0.2], [0.4, 0.0, -0.1], [0.3, 0.5, 0.0]])
     conn = Connectivity.from_array(

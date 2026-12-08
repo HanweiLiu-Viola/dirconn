@@ -116,7 +116,9 @@ Each method gives three files per recording.
         - Sampling rate in Hz of the prepared series the result was estimated on (after
           ``prepare.resample_hz``).
       * - ``Description``
-        - The orientation of the matrix, in words.
+        - The orientation of the matrix, in words: ``values[i, j]`` is the influence of node
+          ``i`` on node ``j``, or, for an antisymmetric result (``Antisymmetric``), the net flow
+          from node ``i`` to node ``j``.
       * - ``Sources``
         - Input files, relative to ``BIDS_DIR`` (absolute when outside it); for a pooled unit,
           those of every recording it concatenates.

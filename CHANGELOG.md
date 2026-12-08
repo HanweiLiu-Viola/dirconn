@@ -71,6 +71,9 @@ All notable changes to dirconn are listed here. The format follows
   `desc-trgc` is now computed through the two layers above; its values are bit for bit those of
   0.2, but its NetCDF provenance is that of the gc fit with method `"trgc"` and a
   `time_reversed_contrast` step, without the `gc_forward` details of the `TRGC` class.
+- The sidecar `Description` of an antisymmetric result (`trgc`, the other `<m>tr` contrasts,
+  `psi`, `imcoh`) says that `values[i, j]` is the net flow from `NodeLabels[i]` to `NodeLabels[j]`
+  (`values[j, i] = -values[i, j]`), instead of the influence of one on the other.
 - The time reversal of gc uses the options of `[estimation.gc]` (it used the `TRGC` defaults;
   with the default configuration both are the same). A gc option that makes gc fail now makes the
   controls task fail too.

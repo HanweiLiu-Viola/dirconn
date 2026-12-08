@@ -404,16 +404,20 @@ def write_result(
         _edge_rows(conn, bands, tests).to_csv(edges, sep="\t", index=False, na_rep="n/a")
 
     prov = conn.provenance
+    signed, antisymmetric = _value_flags(conn)
+    orientation = (
+        "values[i, j] is the net flow from NodeLabels[i] to NodeLabels[j] "
+        "(values[j, i] = -values[i, j])"
+        if antisymmetric
+        else "values[i, j] is the influence of NodeLabels[i] on NodeLabels[j]"
+    )
     meta: dict[str, Any] = {
         "Measure": prov.method,
         "Directed": _is_directed(conn),
         "Estimator": desc,
         "Parameters": prov.parameters,
         "NodeLabels": list(conn.source),
-        "Description": (
-            f"{prov.method} connectivity; values[i, j] is the influence of NodeLabels[i] "
-            "on NodeLabels[j]."
-        ),
+        "Description": f"{prov.method} connectivity; {orientation}.",
         "Sources": [_source_name(p, bids_dir) for p in sources],
         "TaskKey": task_key,
         "DirconnVersion": metadata.version("dirconn"),
@@ -421,7 +425,7 @@ def write_result(
         "Statistics": _statistics(tests),
     }
     meta["Bands"] = _band_limits(bands)
-    meta["Signed"], meta["Antisymmetric"] = _value_flags(conn)
+    meta["Signed"], meta["Antisymmetric"] = signed, antisymmetric
     if node_kinds is not None:
         meta["NodeKinds"] = list(node_kinds)
     if node_regions is not None:
