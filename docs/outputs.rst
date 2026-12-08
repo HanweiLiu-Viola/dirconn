@@ -21,10 +21,12 @@ The tree
            dirconn.log
            progress.jsonl
            crash-<task key>.txt                      one per failed task
+           crash-design-<plan label>.txt             with [design]: one per plan that failed
            crash-report-<subject>.txt                one per report that failed
            provenance.json
            environment-lock.txt
            dirconn.toml                              effective configuration of this run
+           design.json                               with [design]: copy of the design records
        sub-01/
          figures/
            sub-01_desc-summary_overview.json         subject-level reportlets
@@ -33,7 +35,10 @@ The tree
            sub-01_task-rest_run-1_desc-gc_conn.nc
            sub-01_task-rest_run-1_desc-gc_conn.json
            sub-01_task-rest_run-1_desc-gc_edges.tsv
-           sub-01_task-rest_run-1_desc-trgc_conn.nc    controls.time_reversal = true
+           sub-01_task-rest_run-1_desc-gcrev_conn.nc   controls.time_reversal = true
+           sub-01_task-rest_run-1_desc-gcrev_conn.json
+           sub-01_task-rest_run-1_desc-gcrev_edges.tsv
+           sub-01_task-rest_run-1_desc-trgc_conn.nc
            sub-01_task-rest_run-1_desc-trgc_conn.json
            sub-01_task-rest_run-1_desc-trgc_edges.tsv
            figures/
@@ -49,8 +54,11 @@ The tree
        prepared-<hash>.json
 
 File names carry the entities of the input recording in the order ``sub ses task acq run``, then
-``desc-<method>`` (the name in ``estimation.methods``, or ``trgc`` for the time-reversal control),
-then the suffix. The data type directory is that of the input.
+``desc-<desc>``, then the suffix. ``<desc>`` is the method name in ``estimation.methods``, or for
+the time-reversal controls (see `The controls of a recording`_) ``<m>rev`` and ``<m>tr`` of a
+method ``m`` in ``controls.time_reversal_methods``, with ``trgc`` in place of ``gctr``. The data
+type directory is that of the input. With a ``[design]`` section the unit is not a recording but
+the pooled recordings of one condition, named after them (see `Paired designs`_).
 
 Dataset files
 -------------
@@ -85,11 +93,12 @@ Each method gives three files per recording.
       * - Field
         - Meaning
       * - ``Measure``
-        - Method name recorded in the provenance.
+        - Method name recorded in the provenance. For ``desc-<m>rev`` it is the method ``m``
+          itself, so ``Estimator`` tells the two apart.
       * - ``Directed``
         - Whether ``values[i, j]`` and ``values[j, i]`` differ in general.
       * - ``Estimator``
-        - The ``desc`` entity.
+        - The ``desc`` entity (for example ``gc``, ``gcrev`` or ``trgc``).
       * - ``Parameters``
         - The estimator's parameters, as recorded in the provenance.
       * - ``NodeLabels``
@@ -97,6 +106,10 @@ Each method gives three files per recording.
       * - ``NodeKinds``
         - Kind of each node, in the order of ``NodeLabels``: ``cortical`` or ``direct`` for
           region-level inputs, ``sensor`` for sensor-level ones.
+      * - ``NodeRegions``, ``NodeHemispheres``
+        - Region and hemisphere of each node, in the order of ``NodeLabels`` (the ``region`` and
+          ``hemisphere`` of the node's channel, from ``channels.tsv``); ``null`` for a node
+          without one.
       * - ``Bands``
         - Band name to ``[low, high]`` in Hz; empty for a method without frequency resolution.
       * - ``SamplingFrequency``
@@ -105,7 +118,8 @@ Each method gives three files per recording.
       * - ``Description``
         - The orientation of the matrix, in words.
       * - ``Sources``
-        - Input files, relative to ``BIDS_DIR`` (absolute when outside it).
+        - Input files, relative to ``BIDS_DIR`` (absolute when outside it); for a pooled unit,
+          those of every recording it concatenates.
       * - ``Statistics``
         - One entry per test: ``Band`` (``"broadband"`` for a method without bands), ``Test``
           (``"surrogate"``, ``"analytic"`` or ``"builtin"``), ``Generator`` (``name``, the null hypothesis
@@ -124,13 +138,20 @@ Each method gives three files per recording.
       * - ``ValueIsMagnitude``
         - Present for complex-valued measures: the edge table holds magnitudes.
       * - ``Signed``
-        - Whether the sign of a value carries meaning: a direction (``trgc``, ``psi``, ``imcoh``)
-          or the sign of a coupling (``pcmci``). A measure with ``Signed`` false can still have
+        - Whether the sign of a value carries meaning: a direction (``trgc`` and the other
+          ``<m>tr`` contrasts, ``psi``, ``imcoh``) or the sign of a coupling (``pcmci``). A measure with ``Signed`` false can still have
           small negative estimates (the bias of ``te``), so do not read it as "never negative".
           ``false`` for complex-valued measures, whose table holds magnitudes.
       * - ``Antisymmetric``
-        - Whether ``value(j, i) = -value(i, j)`` by construction (``trgc``, ``psi``,
+        - Whether ``value(j, i) = -value(i, j)`` by construction (``trgc``, ``<m>tr``, ``psi``,
           ``imcoh``): one number per pair, so the net direction is the value itself.
+          ``desc-<m>rev`` has the ``Signed``, ``Antisymmetric`` and ``Directed`` of ``m``.
+      * - ``Design``
+        - Only for the results of a pooled unit (see `Paired designs`_): ``Conditions`` (the two
+          values of ``design.conditions``), ``Condition`` (this unit's), ``Plan`` (the ``Label``
+          of its plan in the design record), ``File`` (the design record, relative to the
+          dataset root), ``Sha256`` (digest of the record's bytes), ``SharedOrder`` and
+          ``NKeep``.
       * - ``TaskKey``
         - Key of the task that wrote the result; a later run skips the task when it matches.
       * - ``DirconnVersion``, ``DerivativesVersion``
@@ -152,8 +173,8 @@ Each method gives three files per recording.
    ``significant`` ``True`` when ``p_adj < statistics.alpha``, else ``False``.
    =============== ==============================================================================
 
-   The test columns are ``n/a`` without a test (``statistics.test = "none"``, and always for
-   ``desc-trgc``). ``dirconn.io.derivatives.read_edges`` reads the table with ``n/a`` as NaN. A
+   The test columns are ``n/a`` without a test (``statistics.test = "none"``, and always for the
+   time-reversal results ``desc-<m>rev``, ``desc-<m>tr`` and ``desc-trgc``). ``dirconn.io.derivatives.read_edges`` reads the table with ``n/a`` as NaN. A
    time-resolved result (``adtf``, ``tpdc``, ``wdtf``) has one row per pair, band and time point,
    with a ``time`` column (seconds) after ``band``; its correction runs over pairs and time points
    together. On a continuous record with block shuffling (the default) it is not tested and its
@@ -177,9 +198,153 @@ The ``controls`` task of every recording writes
   channel over its valid samples, ``null`` for a channel without any), ``spectral`` (the spectral
   dynamic range per channel and band, ``null`` when ``controls.spectral_range_check`` is off),
   ``checks`` (the assumption checks drawn from it, with ``name``, ``status``, ``detail`` and
-  ``value``) and ``task_key``;
-* with ``controls.time_reversal``, the ``desc-trgc`` result (time-reversed Granger causality, no
-  tests), written after the diagnostics.
+  ``value``), ``order_selection`` (the criterion curves of the order selection, ``null`` for a
+  fixed order), ``task_key`` and, for a pooled unit only, ``design`` (the unit's ``Design``
+  block, as in the sidecars);
+* with ``controls.time_reversal``, after the diagnostics, two results for every method ``m`` of
+  ``controls.time_reversal_methods`` (default ``["gc"]``), in that order, none of them tested:
+
+  ``desc-<m>rev``
+     The estimation layer: ``m`` fitted on the record reversed in time, with the options of
+     ``[estimation.<m>]`` and always at the model order of the fit on the record itself (the
+     order is not selected again on the reversed data). Its provenance keeps the method name
+     ``m`` and records a ``time_reversed_input`` step; the sidecar's ``Estimator`` is
+     ``<m>rev``. By default this is ``desc-gcrev``, new in dirconn 0.3.0.
+  ``desc-<m>tr``, ``desc-trgc`` for gc
+     The contrast layer: ``(F_ij - F_ji) - (R_ij - R_ji)`` at every frequency, with ``F`` the
+     fit of ``m`` on the record and ``R`` the ``desc-<m>rev`` fit
+     (:func:`dirconn.methods.time_reversal.time_reversed_contrast`). It is signed and
+     antisymmetric with a NaN diagonal: a positive ``value[i, j]`` means that the net flow
+     ``i -> j`` is larger in the data than in their time reversal, as a lagged influence
+     ``i -> j`` predicts, while an instantaneous mixture adds the same to both brackets and
+     cancels.
+     A frequency-resolved contrast (``ssgctr``) is reduced to the bands with
+     ``estimation.reduce``, which is then limited to ``"mean"`` and ``"median"`` so that the band
+     values stay antisymmetric. ``desc-trgc`` has the values of :class:`~dirconn.TRGC`, bit for
+     bit; its provenance is that of the gc fit with the method ``"trgc"`` and a
+     ``time_reversed_contrast`` step.
+
+  ``F`` is fitted again in the controls task, with the same options and order as the
+  ``desc-<m>`` result (and equal to it bit for bit), so ``m`` does not have to be in
+  ``estimation.methods``: ``F`` is then not written. Options that make ``m`` fail make the
+  controls task fail too. The sidecar of the last contrast written marks the task as done.
+
+The participant report shows ``desc-trgc`` as the time-reversal control; the other time-reversal
+results are listed apart from the methods and not drawn.
+
+Paired designs
+--------------
+
+With a ``[design]`` section (:doc:`configuration`; an example in :doc:`usage`) the recordings are
+first planned in *plans*, one per group of a subject's recordings that agree in every entity
+except ``design.condition_entity`` and ``design.combine_over``, and in data type. In a plan the
+recordings of each condition are concatenated into one *pooled unit*, both units are cut to the
+same number of valid samples ``n_keep`` and fitted at one shared model order. The tasks then run
+on the pooled units instead of the recordings, and their files are named after the pooled
+entities: the condition entity keeps the condition, and ``task`` becomes
+``design.combined_task_label`` when it is pooled. With the example of :doc:`usage`
+(``condition_entity = "acq"``, ``combine_over = ["task", "run"]``):
+
+.. code-block:: text
+
+   OUTPUT_DIR/dirconn/
+     sub-01/
+       sub-01_design.json                                     the design record
+       eeg/
+         sub-01_task-pooled_acq-MedOff_desc-ssgc_conn.nc
+         sub-01_task-pooled_acq-MedOff_desc-ssgc_conn.json
+         sub-01_task-pooled_acq-MedOff_desc-ssgc_edges.tsv
+         sub-01_task-pooled_acq-MedOff_desc-gcrev_conn.json   (and .nc, _edges.tsv)
+         sub-01_task-pooled_acq-MedOff_desc-trgc_conn.json
+         sub-01_task-pooled_acq-MedOff_desc-ssgcrev_conn.json
+         sub-01_task-pooled_acq-MedOff_desc-ssgctr_conn.json
+         sub-01_task-pooled_acq-MedOn_desc-...                  the same for MedOn
+         figures/
+           sub-01_task-pooled_acq-MedOff_diagnostics.json
+           sub-01_task-pooled_acq-MedOn_diagnostics.json
+
+A recording without the condition entity, or with a value that is not in ``design.conditions``,
+is outside the design: it is not analysed, and it is logged and listed under ``design.ignored``
+in ``provenance.json``.
+
+The design record
+~~~~~~~~~~~~~~~~~
+
+Every run writes one design record per subject and session,
+``sub-XX/sub-XX_design.json`` or ``sub-XX/ses-YY/sub-XX_ses-YY_design.json``, before any task
+runs, with every plan of that subject and session, skipped ones included. It is a JSON object with
+``AnalysisHash`` (the configuration's analysis hash), ``DirconnVersion`` and ``Plans``, the plans
+sorted by their ``Label``. It is written atomically with sorted keys, an indent of 2 and LF line
+endings and holds no time stamp, so the same plans give the same bytes on every platform; the
+``Design.Sha256`` of the sidecars is the digest of these bytes. Each plan has the keys
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Content
+   * - ``Label``
+     - The group's entities and data type, for example ``sub-01_datatype-eeg`` (or
+       ``sub-01_task-rest_datatype-eeg`` when ``task`` is not pooled); the sidecars' ``Design.Plan``.
+   * - ``Subject``, ``Session``
+     - Subject and session labels (``Session`` ``null`` without one).
+   * - ``SamplingFrequency``
+     - Sampling rate of the prepared recordings in Hz; ``null`` when none was prepared.
+   * - ``Conditions``
+     - One entry per condition, in the order of ``design.conditions``: ``Condition``;
+       ``Members``, the recordings concatenated in discovery order, each with ``Label``,
+       ``Entities``, ``Sha256``, ``NTimes`` and ``NValid`` (samples and valid samples after
+       preparation); ``Dropped``, the recordings left out because no valid sample remained after
+       preparation, each with ``Label`` and ``Reason``; ``NValidBefore`` and ``NValidAfter``, the
+       valid samples of the condition before and after the cut; ``Order``, the order selected on
+       this condition's cut data (or the fixed ``estimation.order``). When the planning stopped
+       before the recordings were prepared (a missing condition, an error), ``Members`` lists
+       every recording of the condition and the counts are ``null``.
+   * - ``Compatibility``
+     - ``null`` when the recordings are compatible, otherwise what differs (see below).
+   * - ``NKeep``
+     - The valid samples kept in each condition, the smaller of the two ``NValidBefore``.
+   * - ``SharedOrder``
+     - The order both conditions are fitted with, the larger of the two ``Order``.
+   * - ``SharedOrderSelectionFrom``, ``Criterion``
+     - The condition whose order selection gave ``SharedOrder`` (the first in
+       ``design.conditions`` when both selected it) and the criterion; ``null`` for a fixed order.
+       The results of *both* conditions carry this one selection, with its criterion curves, in
+       their provenance and diagnostics file, so for the other condition these curves come from
+       the other condition's data.
+   * - ``Skipped``
+     - ``null`` for a plan that gives pooled units, otherwise the reason (below).
+
+Every count (``NTimes``, ``NValid``, ``NValidBefore``, ``NValidAfter``, ``NKeep``) has a sibling
+ending in ``Seconds``, the count divided by ``SamplingFrequency``, not rounded (``null`` when the
+rate is unknown). A skipped plan gives no pooled unit, and its reason starts with
+
+``missing condition``
+   One condition has no recording, or none with valid samples, in the group.
+``incompatible:``
+   The recordings of the group differ: a recording that is not continuous (``segmentation``),
+   the sampling rate, the number of nodes, a node's ``name``, ``node_kind``, ``region``,
+   ``hemisphere`` or ``type`` (in order, the node counted from 0), or the ``units`` or ``type``
+   of a node in ``channels.tsv``. The recordings are never resampled to make them agree.
+   ``Compatibility`` holds the same text without the prefix.
+``too little valid data:``
+   ``NKeep`` is below ``design.min_valid_seconds``, for example
+   ``too little valid data: 59.9 s < 60 s`` (the seconds rounded down to one decimal).
+``error:``
+   A recording could not be read, prepared or planned: ``error: <type>: <message>``. This plan
+   counts as a failed task (exit code 1) and leaves ``crash-design-<plan label>.txt`` with the
+   traceback in the run directory; with ``execution.fail_fast`` the run stops before any task.
+   The other reasons are logged as warnings and do not change the exit code.
+
+The task key of a pooled unit covers its condition and the input files of every recording of its
+plan, both conditions, so a changed file of one condition redoes the other condition too (its
+``n_keep`` and shared order may change). A pooled task also counts as done only when its marker
+file carries the unit's current ``Design`` block: any change of a subject's design record, such
+as a changed ``Sha256`` after another plan of the same subject and session changed, runs every
+pooled unit of that record again. When a plan is skipped while results of its pooled units from
+an earlier run are still in place, the run logs a warning naming them; they are never deleted, and
+their ``Design.Sha256`` no longer matches the record.
 
 The report and the methods text
 -------------------------------
@@ -220,11 +385,18 @@ never share files, so jobs writing to the same output directory do not overwrite
    worker processes (``--nprocs`` above 1) do not reach this file; the task outcomes are logged by the
    main process.
 ``progress.jsonl``
-   One JSON object per task, appended when the task ends: ``key``, ``label`` (``<recording>:<method>``
-   or ``<recording>:controls``), ``status`` (``done``, ``skipped`` or ``failed``), ``seconds``,
+   One JSON object per task, appended when the task ends: ``key``, ``label`` (``<unit>:<method>``
+   or ``<unit>:controls``, the unit being a recording or a pooled unit), ``status`` (``done``, ``skipped`` or ``failed``), ``seconds``,
    ``crash`` (the crash file name, or ``null``) and ``finished`` (UTC time).
 ``crash-<key>.txt``
    For each failed task: its label, its payload and the traceback.
+``crash-design-<plan label>.txt``
+   With ``[design]``, for each plan skipped with an ``error:`` reason: the plan label, the reason
+   and the traceback. The run counts it as a failed task labelled ``<plan label>:design``.
+``design.json``
+   With ``[design]``, a copy of the design records written by this run, as one JSON object from
+   the path of each record (relative to the dataset root) to its content. The records in
+   ``sub-XX/`` are the ones the sidecars point to; this copy only keeps what the run saw.
 ``provenance.json``
    Written when the run ends, with the keys
 
@@ -251,13 +423,20 @@ never share files, so jobs writing to the same output directory do not overwrite
         - One entry per recording: ``label``, ``files`` (absolute paths with ``/``: the data file
           and its data companions such as ``.eeg`` and ``.vmrk``, then the ``.json`` sidecar,
           ``channels.tsv`` and ``events.tsv`` when present) and ``sha256``, one digest over all of
-          them in that order (each file's name and length, then its bytes).
+          them in that order (each file's name and length, then its bytes). With ``[design]``
+          these are still the recordings, not the pooled units.
+      * - ``excluded``
+        - The recordings left out by ``input.exclude``, each with ``label`` and ``reason``.
+      * - ``design``
+        - Only with ``[design]``: ``records`` (paths of the design records written, relative to
+          the dataset root), ``skipped`` (``plan`` and ``reason`` of every skipped plan) and
+          ``ignored`` (``label`` and ``reason`` of every recording outside the design).
       * - ``config_hash``, ``analysis_hash``
         - Hashes of the configuration (see :doc:`configuration`).
       * - ``resources``
         - ``nprocs``, ``omp_nthreads``, ``mem_mb`` and ``work_dir``.
       * - ``tasks``
-        - Counts ``done``, ``skipped`` and ``failed``.
+        - Counts ``done``, ``skipped`` and ``failed`` (plans that failed included).
 ``environment-lock.txt``
    The installed Python distributions as sorted ``name==version`` lines; inside the Docker image a
    copy of the image's ``/opt/environment-lock.txt``.
@@ -269,7 +448,9 @@ The work directory
 ------------------
 
 ``prepared-<hash>.npz`` and its ``.json`` sidecar hold a prepared record (data, masks, channels,
-history), shared by the tasks of the recording within and across runs. The hash covers the input
+history), shared by the tasks of the recording within and across runs (with ``[design]`` the
+planning prepares every recording in the main process, and the tasks of the pooled units read the
+prepared recordings from here and concatenate them again). The hash covers the input
 files, the ``prepare`` section, ``input.node_kinds``, the dirconn version and the events file, and an
 unreadable entry is recomputed. Nothing in the dataset refers to the work directory; it can be
 deleted.

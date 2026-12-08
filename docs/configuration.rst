@@ -240,10 +240,13 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
      - ``"bic"``
      - Model order of the model-based methods, or the criterion that selects it. A
        criterion selects the order **once per recording**, on the prepared record, and
-       every method with an order (and TRGC) uses it, also on the surrogates of its test;
-       the null distribution therefore does not include the variability of the
-       selection. The selection (criterion curves) is in each result's provenance and in
-       the recording's diagnostics file. An ``order`` in a method's sub-table wins.
+       every method with an order (and the time-reversal controls) uses it, also on the
+       surrogates of its test; the null distribution therefore does not include the
+       variability of the selection. With ``[design]`` it selects once per condition and
+       both conditions use the larger order (``design.shared_order``). The selection
+       (criterion curves) is in each result's provenance and in the recording's
+       diagnostics file. An ``order`` in a method's sub-table wins; with ``[design]`` it is
+       refused.
    * - ``estimation.order_max``
      - integer >= 1
      - ``30``
@@ -344,7 +347,8 @@ Every test is corrected over the pairs of its band; the choice of test and surro
 ``[controls]``: control analyses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Run once per recording by its ``controls`` task.
+Run once per recording (or pooled unit of a ``[design]``) by its ``controls`` task; the files it
+writes are described in :doc:`outputs`.
 
 .. list-table::
    :header-rows: 1
@@ -454,7 +458,11 @@ Run once per recording by its ``controls`` task.
    can be selected by subject and session only (see :doc:`usage`). A subject whose recordings
    cannot be read or planned is skipped and counts as a failed task (exit code 1, with
    ``crash-design-<plan label>.txt`` in the run directory); with ``execution.fail_fast`` the run
-   stops there, before any task.
+   stops there, before any task. Recordings without ``condition_entity``, or with a value that is
+   not in ``conditions``, are not analysed.
+
+   :doc:`usage` walks through an example and its limitations; :doc:`outputs` describes the pooled
+   file names, the design record and the reasons a subject is skipped.
 
 .. list-table::
    :header-rows: 1

@@ -40,10 +40,13 @@ When it finishes, the command prints one line to stderr::
 
    dirconn-bids: done 12, skipped 0, failed 0; run directory /data/out/dirconn/logs/run-20261117T094834-12184
 
-Each recording (a *unit*, one ``sub``/``ses``/``task``/``run`` combination) gives one task per
-method in ``estimation.methods`` plus one ``controls`` task (diagnostics and, when switched on, the
-time-reversal control), so a run has *units* × (*methods* + 1) tasks. A failing method never takes the
-controls or the other methods of its unit down with it.
+Each recording (a *unit*, one ``sub``/``ses``/``task``/``acq``/``run`` combination) gives one task
+per method in ``estimation.methods`` plus one ``controls`` task (diagnostics and, when switched on,
+the time-reversal controls), so a run has *units* × (*methods* + 1) tasks. With a ``[design]``
+section the units are the pooled recordings of each condition instead (see `A paired design`_). A
+failing method never takes the controls or the other methods of its unit down with it; but the
+controls task fits the methods of ``controls.time_reversal_methods`` again with the same options,
+so options that make ``gc`` fail make the time-reversal control fail too.
 
 Positional arguments
 --------------------
@@ -122,7 +125,9 @@ Configuration
    * ``estimation.params.<method>.<key>=value`` sets a keyword argument of an estimator and creates
      the table if needed; the value is read as ``null``, ``true``/``false``, an integer, a float, or
      else kept as text (lists cannot be given this way). The method must be in
-     ``estimation.methods``.
+     ``estimation.methods``, or in ``controls.time_reversal_methods`` with
+     ``controls.time_reversal`` on. With ``[design]`` a method's ``order`` is refused: both
+     conditions are fitted at the design's shared order.
 
    A malformed override, an unknown path or a path that names a whole section stops the command with
    exit code 2 before anything runs; the first such override is reported. Invalid values are reported
@@ -253,11 +258,15 @@ Running again and resuming
 A run can be repeated on the same ``OUTPUT_DIR``, for example after an interruption, after adding
 recordings or with other participants. Every task has a key computed from the content of the unit's
 input files, the analysis hash of the configuration (the ``prepare``, ``estimation``, ``statistics``
-and ``controls`` sections), the method (or ``controls``) and the dirconn version. A task whose last
-written file already carries its key (the ``TaskKey`` of the result sidecar; for the controls task the
-``desc-trgc`` sidecar, or the ``task_key`` of the diagnostics file when the time-reversal control is
-off) is skipped and counted as ``skipped``. Changed input files or a new dirconn version therefore
-redo the affected tasks, and a task that failed or was interrupted is run again.
+and ``controls`` sections, and ``design`` when it is set), the method (or ``controls``) and the
+dirconn version. A task whose last written file already carries its key (the ``TaskKey`` of the
+result sidecar; for the controls task the sidecar of the last contrast of
+``controls.time_reversal_methods``, ``desc-trgc`` by default, or the ``task_key`` of the diagnostics
+file when the time-reversal control is off) is skipped and counted as ``skipped``. Changed input
+files or a new dirconn version therefore redo the affected tasks, and a task that failed or was
+interrupted is run again. With ``[design]`` the key of a pooled unit covers the files of both
+conditions, and a change of a subject's design record redoes every pooled unit of that subject and
+session (see :doc:`outputs`).
 
 The first run writes the configuration to ``OUTPUT_DIR/dirconn/dirconn.toml``. A later run is refused
 (exit code 2, nothing written) when its ``analysis`` sections or its ``input`` section differ from that
@@ -278,6 +287,88 @@ written by an early job does not cover the subjects of the later ones. Run
 ``dirconn-bids BIDS_DIR OUTPUT_DIR participant --boilerplate-only`` once after the last job to get the
 text for the whole dataset (``--reports-only`` for the pages is not needed: each job writes the pages
 of its own subjects).
+
+A paired design
+---------------
+
+When every subject was recorded in two conditions, for example off and on medication as
+``acq-MedOff`` and ``acq-MedOn``, each in several tasks and runs, a ``[design]`` section (see
+:doc:`configuration`) compares the two conditions within each subject on equal footing. This
+configuration pools all tasks and runs of a condition, estimates spectral Granger causality on a
+fixed grid of 1 to 60 Hz in steps of 0.5 Hz, and computes the time-reversed contrasts of ``gc`` and
+``ssgc``:
+
+.. code-block:: toml
+
+   [estimation]
+   methods = ["ssgc"]
+
+   [estimation.freqs]
+   start = 1
+   stop = 60
+   step = 0.5
+
+   [estimation.ssgc]
+   check_order_stability = false
+
+   [controls]
+   time_reversal_methods = ["gc", "ssgc"]
+
+   [design]
+   condition_entity = "acq"
+   conditions = ["MedOff", "MedOn"]
+   combine_over = ["task", "run"]
+   combined_task_label = "pooled"
+   shared_order = "max"
+   match_samples = "first"   # the only rule in dirconn 0.3.0
+   min_valid_seconds = 60
+
+The options in ``[estimation.ssgc]`` apply to ``desc-ssgc`` and to its time reversal alike;
+``check_order_stability = false`` skips the order-stability check, which refits the model at longer
+orders (two to four times the cost of the fit). ``gc`` is time-reversed without being in
+``estimation.methods``; an ``[estimation.gc]`` sub-table would be allowed too. For every subject
+(and session) the run, before any task:
+
+1. groups the recordings of each data type by condition: those with ``acq-MedOff`` of every task
+   and run form one condition, those with ``acq-MedOn`` the other. A recording without ``acq`` or
+   with another value is outside the design and is not analysed (it is listed in
+   ``provenance.json``);
+2. prepares every recording as usual (``[prepare]``) and checks that all of them can be pooled:
+   continuous, the same sampling rate after preparation, the same nodes in the same order (name,
+   kind, region, hemisphere, type) and the same ``units`` and ``type`` in ``channels.tsv``. The
+   design never resamples anything itself; ``prepare.resample_hz`` applies to every recording
+   alike;
+3. concatenates the recordings of each condition in the order (task, run); no lag window of the
+   model crosses from one recording into the next (:doc:`decisions/0006-segments`);
+4. counts the valid samples of each condition, keeps the first ``n_keep`` of each (``n_keep`` is
+   the smaller count) and marks the later ones invalid, so that both conditions have the same
+   amount of data; with less than ``min_valid_seconds`` the subject is skipped;
+5. selects the model order with ``estimation.order`` (BIC by default) on each condition's cut data
+   and fits both conditions at the larger of the two orders.
+
+Every decision goes into the design record ``sub-XX/sub-XX_design.json``, which every result of
+the subject points to through its sidecar's ``Design`` block. The tasks then run on the two pooled
+units ``sub-XX_task-pooled_acq-MedOff`` and ``sub-XX_task-pooled_acq-MedOn``: ``desc-ssgc``, and in
+the controls task ``desc-gcrev``, ``desc-trgc``, ``desc-ssgcrev`` and ``desc-ssgctr``; the forward
+``gc`` fit is computed for the contrast only and not written, since ``gc`` is not in
+``estimation.methods``. :doc:`outputs` describes the files, the record and the reasons a subject
+is skipped.
+
+With a design, inputs can be selected by subject and session only (see `Selecting the inputs`_),
+a per-method ``order`` is refused, and a subject whose recordings cannot be read makes the run end
+with exit code 1.
+
+Limitations
+~~~~~~~~~~~
+
+* Only two conditions and only the ``first`` rule for equal sample numbers are supported: each
+  condition keeps its first ``n_keep`` valid samples in time, not a random or spread-out subset.
+* The design matches the amount of data, not the conditions of the recording. In a dataset where
+  one condition is always recorded first, as ``MedOff`` before ``MedOn`` in ds004998, a difference
+  between the two conditions is confounded with the order of recording, fatigue and time.
+* The time-reversed contrasts (``desc-trgc``, ``desc-ssgctr``) weaken, but do not remove, an
+  asymmetry produced by noise, for example by a different signal-to-noise ratio of a MEG region
+  and an LFP contact.
 
 Running in Docker
 -----------------

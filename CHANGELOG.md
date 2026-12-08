@@ -31,8 +31,63 @@ All notable changes to dirconn are listed here. The format follows
   block, epoch or Welch run spans two segments (decision record 0006). `mvar.row_mask` and
   `lagged_design` take `segments=`, `residual_whiteness_check` takes `seams=`, and the
   `block_shuffle_blocks` history entry counts `n_segments` and `n_segments_without_block`.
+- `[design]`: paired conditions within a subject (decision record 0007). The recordings of a
+  subject are split into two conditions by `condition_entity` (for example `acq` with
+  `conditions = ["MedOff", "MedOn"]`); the recordings of a condition are concatenated over
+  `combine_over` into one pooled unit (`sub-01_task-pooled_acq-MedOff_desc-...`), both conditions
+  are cut to their first `n_keep` valid samples (`match_samples = "first"`, `n_keep` the smaller
+  count), and both are fitted at the larger of the orders selected on each (`shared_order = "max"`).
+  Groups with a missing condition, incompatible recordings (sampling rate, nodes, `channels.tsv`
+  units and types, epoched data) or less than `min_valid_seconds` are skipped with the reason;
+  recordings outside the design are not analysed and are listed in `provenance.json` under
+  `design`. The whole section is part of the analysis hash. Without it nothing changes.
+- The design record `sub-XX[/ses-YY]/sub-XX[_ses-YY]_design.json`: `AnalysisHash`,
+  `DirconnVersion` and the `Plans` of the subject and session sorted by `Label`, each with its
+  members, dropped recordings, valid samples (and seconds) before and after the cut, the orders,
+  `n_keep`, the shared order and the reason a plan was skipped; byte for byte the same for the same
+  plans. A copy goes to `logs/run-*/design.json`.
+- Sidecar keys: `NodeRegions` and `NodeHemispheres` on every result; `Design` (`Conditions`,
+  `Condition`, `Plan`, `File`, `Sha256` of the design record, `SharedOrder`, `NKeep`) on the results
+  of a pooled unit, whose diagnostics file records the same block as `design`.
+- `estimation.freqs`: an explicit frequency grid `{start, stop, step}`,
+  `np.arange(start, stop + step / 2, step)` clamped to `stop`, passed to the estimators with a
+  `freqs` option (`dtf`, `pdc`, `gpdc`, `rpdc`, `ssgc`, `adtf`, `tpdc`, `wdtf`). `stop` must be a
+  whole number of steps from `start` and at most the Nyquist frequency, and the bands must lie
+  within the grid.
+- `controls.time_reversal_methods` (default `["gc"]`, also `"ssgc"`): for each method `m` the
+  controls task writes `desc-<m>rev`, `m` fitted on the time-reversed record at the order of the
+  forward fit, and `desc-<m>tr` (`desc-trgc` for gc), the contrast `(F - Fᵀ) - (R - Rᵀ)` per
+  frequency, signed and antisymmetric. A method may be listed without being in
+  `estimation.methods`.
+- `dirconn.methods.time_reversal.time_reversed_contrast(forward, backward)`, `contrast_desc` and
+  `reversed_desc` (not in the top-level namespace), and `MethodInfo.supports_time_reversal`, true
+  for `GC` and `SSGC`; `method_info("ssgctr")` describes the contrast.
+- `TimeSeries.with_valid(valid)`: marks more samples invalid and renumbers the segments.
 
 ### Changed
+
+- The default output gains `desc-gcrev` (gc on the time-reversed record) next to `desc-trgc`.
+  `desc-trgc` is now computed through the two layers above; its values are bit for bit those of
+  0.2, but its NetCDF provenance is that of the gc fit with method `"trgc"` and a
+  `time_reversed_contrast` step, without the `gc_forward` details of the `TRGC` class.
+- The time reversal of gc uses the options of `[estimation.gc]` (it used the `TRGC` defaults;
+  with the default configuration both are the same). A gc option that makes gc fail now makes the
+  controls task fail too.
+- `[estimation.<m>]` options are accepted for a method in `controls.time_reversal_methods` (with
+  `controls.time_reversal` on) that is not in `estimation.methods`, and options for a name that is
+  not a method are refused.
+- With `ssgc` in `controls.time_reversal_methods`, `estimation.reduce` must be `"mean"` or
+  `"median"`: `"max"` and `"peak_freq"` would not keep the contrast's band values antisymmetric.
+- The default analysis hash changes (`estimation.freqs` and `controls.time_reversal_methods` are
+  new keys), and so does the configuration hash of every configuration (`design` too). Task keys
+  therefore change and every task of an existing output directory runs again; its stored
+  `dirconn.toml` still passes the configuration check.
+- With `[design]`: an `order` in `[estimation.<m>]` is refused (both conditions use the shared
+  order); `--task-id`, `--run-id` and the `task`, `acquisition` and `run` keys of the filter file
+  stop the command with exit code 2; a group that cannot be read or planned counts as a failed
+  task (exit code 1, `crash-design-<plan label>.txt`), and with `execution.fail_fast` the run stops
+  before any task; a change of a design record runs every pooled unit of that subject and session
+  again.
 
 - Sensor-level recordings read by `dirconn-bids` mark bad annotations with the interval rule above
   instead of MNE's `reject_by_annotation`, which rounds both ends and matches `bad` in any case. A
