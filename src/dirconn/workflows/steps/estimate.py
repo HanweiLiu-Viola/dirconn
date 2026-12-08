@@ -79,8 +79,9 @@ def method_kwargs(
     name : str
         Registry name of the method.
     cfg : EstimationConfig
-        Supplies ``params[name]``, and ``order`` / ``order_max`` for the classes that have such
-        fields and do not get them from ``params``.
+        Supplies ``params[name]``, ``order`` / ``order_max`` for the classes that have such
+        fields and do not get them from ``params``, and the grid ``freqs`` (as
+        ``cfg.freqs.values()``) for the classes with a ``freqs`` field.
     ts : TimeSeries, optional
         The record the estimator will be fitted on. When given, the pipeline defaults of
         `CONTINUOUS_DEFAULTS` or `EPOCHED_DEFAULTS` fill the keys ``params`` does not set, and
@@ -93,6 +94,11 @@ def method_kwargs(
     -------
     dict
         Keyword arguments for the estimator class.
+
+    Raises
+    ------
+    ValueError
+        If the grid ``cfg.freqs`` is passed and ends above the Nyquist frequency of ``ts``.
     """
     cls = get_estimator(name)
     kwargs = dict(cfg.params.get(name, {}))
@@ -101,6 +107,13 @@ def method_kwargs(
         kwargs["order"] = cfg.order if order is None else int(order)
     if "max_order" in fields and "max_order" not in kwargs:
         kwargs["max_order"] = cfg.order_max
+    if cfg.freqs is not None and "freqs" in fields and "freqs" not in kwargs:
+        if ts is not None and cfg.freqs.stop > ts.sfreq / 2:
+            raise ValueError(
+                f"estimation.freqs stop {cfg.freqs.stop} Hz is above the Nyquist frequency "
+                f"{ts.sfreq / 2} Hz of the record (sfreq {ts.sfreq} Hz)."
+            )
+        kwargs["freqs"] = cfg.freqs.values()
     if ts is not None:
         defaults = CONTINUOUS_DEFAULTS if ts.segmentation == "continuous" else EPOCHED_DEFAULTS
         for key, value in defaults.get(name, {}).items():

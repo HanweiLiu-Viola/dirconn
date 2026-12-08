@@ -8,14 +8,31 @@ import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 import dirconn
+from dirconn.data.timeseries import TimeSeries
 from dirconn.io.derivatives import TIME_EDGE_COLUMNS, read_edges, result_task_key, unit_dir
+from dirconn.io.netcdf import read_connectivity
+from dirconn.io.readers import read_unit
+from dirconn.methods.time_reversal import time_reversed_contrast, trgc
 from dirconn.workflows import participant
-from dirconn.workflows.config import PipelineConfig, analysis_hash, config_hash, load_config
+from dirconn.workflows.config import (
+    ControlsConfig,
+    DesignConfig,
+    EstimationConfig,
+    ExcludeEntry,
+    InputConfig,
+    PipelineConfig,
+    StatisticsConfig,
+    analysis_hash,
+    config_hash,
+    dump_config,
+    load_config,
+)
 from dirconn.workflows.executor import task_key
 from dirconn.workflows.inputs import InputUnit, discover
 from dirconn.workflows.log import close_logging, setup_logging
@@ -25,12 +42,15 @@ from dirconn.workflows.participant import (
     ParticipantSummary,
     UnitTask,
     _prepared,
+    check_existing_config,
     diagnostics_path,
     events_tsv_for,
     plan_tasks,
     run_participant,
 )
 from dirconn.workflows.provenance import Resources
+from dirconn.workflows.steps.control import time_reversal_controls
+from dirconn.workflows.steps.estimate import estimate, select_shared_order
 
 # Order 3 is deliberately too low for the fixture; the model-fit warnings are expected.
 pytestmark = pytest.mark.filterwarnings("ignore::dirconn.data.exceptions.DirconnWarning")
@@ -249,10 +269,40 @@ def test_rerun_with_different_analysis_is_refused(first_run: Run) -> None:
     )
     before = (first_run.root / "dirconn.toml").read_text(encoding="utf-8")
     runs_before = sorted((first_run.root / "logs").iterdir())
-    with pytest.raises(ConfigMismatchError, match="analysis"):
+    with pytest.raises(ConfigMismatchError, match="statistics"):
         _run(first_run.bids, first_run.out, other)
     assert (first_run.root / "dirconn.toml").read_text(encoding="utf-8") == before
     assert sorted((first_run.root / "logs").iterdir()) == runs_before
+
+
+def test_config_mismatch_names_the_parts_that_differ(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    design = DesignConfig(conditions=("MedOff", "MedOn"))
+    exclude = (ExcludeEntry(sub="01", task="rest", reason="noisy"),)
+    stored = PipelineConfig(design=design)
+    dump_config(stored, root / "dirconn.toml")
+
+    def message(cfg: PipelineConfig) -> str:
+        with pytest.raises(ConfigMismatchError) as exc:
+            check_existing_config(root, cfg)
+        text = str(exc.value).removeprefix(str(root / "dirconn.toml"))
+        return text.split(". Use")[0]
+
+    other_design = message(
+        PipelineConfig(design=design.model_copy(update={"conditions": ("A", "B")}))
+    )
+    assert "design" in other_design
+    assert all(name not in other_design for name in ("statistics", "estimation", "input"))
+    no_design = message(PipelineConfig())
+    assert "design" in no_design
+    statistics = message(
+        PipelineConfig(design=design, statistics=StatisticsConfig(n_surrogates=11))
+    )
+    assert "statistics" in statistics and "design" not in statistics
+    excluded = message(PipelineConfig(design=design, input=InputConfig(exclude=exclude)))
+    assert "input.exclude" in excluded and "design" not in excluded
+    check_existing_config(root, PipelineConfig(design=design))  # the same: no error
 
 
 def test_rerun_with_different_input_is_refused(first_run: Run) -> None:
@@ -280,14 +330,20 @@ def test_rerun_with_different_execution_is_allowed(bids_tiny_copy: Path, tmp_pat
     assert load_config(again.summary.run_dir / "dirconn.toml") == other
 
 
+# A failing method that is not time reversed: [estimation.gc] also applies to the time reversal
+# of gc in the controls task (R6), see test_gc_parameters_apply_to_its_time_reversal.
+FAILING_PDC = "\n[estimation.pdc]\norder = 100000\n"
+
+
 def test_failing_method_is_isolated(bids_tiny_copy: Path, tmp_path: Path) -> None:
-    cfg = _config(tmp_path, "\n[estimation.gc]\norder = 100000\n")
+    base = BASE_CONFIG.replace('methods = ["gc"]', 'methods = ["pdc"]')
+    cfg = _config(tmp_path, FAILING_PDC, base=base)
     run = _run(bids_tiny_copy, tmp_path / "out", cfg)
     assert run.summary.failed == 5
     assert run.summary.done == 5  # the controls tasks
     assert run.summary.exit_code == 1
     assert len(list(run.summary.run_dir.glob("crash-*.txt"))) == 5
-    assert not list(run.root.rglob("*desc-gc*"))
+    assert not list(run.root.rglob("*desc-pdc*"))
     assert len(list(run.root.rglob("*_desc-trgc_conn.json"))) == 5
     assert len(list(run.root.rglob("figures/*_diagnostics.json"))) == 5
     for name in ("dirconn.toml", "dataset_description.json"):
@@ -297,22 +353,34 @@ def test_failing_method_is_isolated(bids_tiny_copy: Path, tmp_path: Path) -> Non
 
 def test_failing_method_leaves_the_other_methods(bids_tiny_copy: Path, tmp_path: Path) -> None:
     base = BASE_CONFIG.replace('methods = ["gc"]', 'methods = ["gc", "pdc"]')
-    cfg = _config(tmp_path, "\n[estimation.gc]\norder = 100000\n", base=base)
+    cfg = _config(tmp_path, FAILING_PDC, base=base)
     run = _run(bids_tiny_copy, tmp_path / "out", cfg)
     assert (run.summary.done, run.summary.failed) == (10, 5)
     assert run.summary.exit_code == 1
-    assert not list(run.root.rglob("*desc-gc*"))
-    assert len(list(run.root.rglob("*_desc-pdc_conn.json"))) == 5
-    assert len(list(run.root.rglob("*_desc-pdc_edges.tsv"))) == 5
+    assert not list(run.root.rglob("*desc-pdc*"))
+    assert len(list(run.root.rglob("*_desc-gc_conn.json"))) == 5
+    assert len(list(run.root.rglob("*_desc-gc_edges.tsv"))) == 5
     assert len(list(run.root.rglob("*_desc-trgc_conn.json"))) == 5
     assert len(list(run.root.rglob("figures/*_diagnostics.json"))) == 5
     assert "run started" in (run.summary.run_dir / "dirconn.log").read_text(encoding="utf-8")
 
 
+def test_gc_parameters_apply_to_its_time_reversal(bids_tiny_copy: Path, tmp_path: Path) -> None:
+    cfg = _config(tmp_path, "\n[estimation.gc]\norder = 100000\n")
+    units = _units(bids_tiny_copy, cfg)[:1]
+    run = _run_units(bids_tiny_copy, tmp_path / "out", cfg, units)
+    # the gc task and the controls task (gcrev, trgc) fail; the diagnostics come first
+    assert (run.summary.done, run.summary.failed) == (0, 2)
+    assert not list(run.root.rglob("*_conn.json"))
+    diag = json.loads(diagnostics_path(run.root, units[0]).read_text(encoding="utf-8"))
+    assert diag["task_key"] == _controls_key(units[0], cfg)
+
+
 def test_fail_fast_still_writes_provenance(bids_tiny_copy: Path, tmp_path: Path) -> None:
-    cfg = _config(tmp_path, "\n[execution]\nfail_fast = true\n\n[estimation.gc]\norder = 100000\n")
+    base = BASE_CONFIG.replace('methods = ["gc"]', 'methods = ["pdc"]')
+    cfg = _config(tmp_path, "\n[execution]\nfail_fast = true\n" + FAILING_PDC, base=base)
     run = _run(bids_tiny_copy, tmp_path / "out", cfg)
-    assert (run.summary.done, run.summary.failed) == (1, 1)  # first controls task, then gc
+    assert (run.summary.done, run.summary.failed) == (1, 1)  # first controls task, then pdc
     assert run.summary.exit_code == 1
     assert run.provenance()["tasks"] == {"done": 1, "skipped": 0, "failed": 1}
 
@@ -399,6 +467,177 @@ def test_pipeline_sidecars_record_node_kinds_and_sampling_rate(first_run: Run) -
             assert meta["NodeKinds"] == [kinds[name] for name in meta["NodeLabels"]], path
             assert meta["SamplingFrequency"] == ts.sfreq, path
         assert "direct" in kinds.values()
+
+
+def test_sidecars_carry_node_regions(pipeline_run: Any) -> None:
+    cfg = pipeline_run.cfg
+    checked = 0
+    for unit in pipeline_run.units:
+        raw = read_unit(
+            unit.root,
+            subject=unit.subject,
+            session=unit.session,
+            task=unit.task,
+            run=unit.run,
+            acquisition=unit.acquisition,
+            datatype=unit.datatype,
+            level=unit.level,
+            description=cfg.input.description,
+            node_kinds=cfg.input.node_kinds,
+        )
+        regions = {ch.name: ch.region for ch in raw.channels}
+        hemispheres = {ch.name: ch.hemisphere for ch in raw.channels}
+        assert any(r is not None for r in regions.values()), unit.label()
+        assert any(h is not None for h in hemispheres.values()), unit.label()
+        directory = unit_dir(pipeline_run.root, unit.entities(), unit.datatype)
+        paths = sorted(directory.glob(f"{unit.label()}_desc-*_conn.json"))
+        assert paths, unit.label()
+        for path in paths:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            assert meta["NodeRegions"] == [regions[n] for n in meta["NodeLabels"]], path
+            assert meta["NodeHemispheres"] == [hemispheres[n] for n in meta["NodeLabels"]], path
+            assert any(h is not None for h in meta["NodeHemispheres"]), path
+            assert "Design" not in meta, path
+            checked += 1
+    assert checked >= len(pipeline_run.units)
+
+
+def _var3(seed: int = 0, n_times: int = 4000) -> TimeSeries:
+    """Three-channel VAR(2): 0 drives 1 at lag 1, 1 drives 2 at lag 2."""
+    rng = np.random.default_rng(seed)
+    x = np.zeros((3, n_times + 100))
+    e = rng.standard_normal(x.shape)
+    for t in range(2, x.shape[1]):
+        x[0, t] = 0.5 * x[0, t - 1] - 0.2 * x[0, t - 2] + e[0, t]
+        x[1, t] = 0.3 * x[1, t - 1] + 0.4 * x[0, t - 1] + e[1, t]
+        x[2, t] = 0.2 * x[2, t - 1] + 0.4 * x[1, t - 2] + e[2, t]
+    return TimeSeries.from_array(x[:, 100:], 100.0)
+
+
+def test_two_layer_trgc_equals_the_trgc_class() -> None:
+    ts = _var3()
+    cfg = EstimationConfig(order="bic", order_max=8)
+    sel = select_shared_order(ts, cfg)
+    assert sel is not None
+    results = time_reversal_controls(ts, cfg, ControlsConfig(), sel)
+    assert [desc for desc, _ in results] == ["gcrev", "trgc"]
+    rev, tr = results[0][1], results[1][1]
+    assert rev.full.provenance.method == "gc"
+    assert {"step": "time_reversed_input"} in rev.full.provenance.history
+    assert rev.full.provenance.model_order == sel.order
+    assert tr.full.provenance.method == "trgc"
+    assert tr.bands == {}
+    expected = trgc(ts, order=sel.order).values
+    assert np.array_equal(tr.full.values, expected, equal_nan=True)
+    assert time_reversal_controls(ts, cfg, ControlsConfig(time_reversal=False), sel) == []
+
+
+def test_default_controls_write_gcrev_and_trgc(pipeline_run: Any) -> None:
+    for unit in pipeline_run.units:
+        directory = unit_dir(pipeline_run.root, unit.entities(), unit.datatype)
+        controls = _controls_key(unit, pipeline_run.cfg)
+        for desc in ("gcrev", "trgc"):
+            for suffix in ("conn.nc", "conn.json"):
+                path = directory / f"{unit.label()}_desc-{desc}_{suffix}"
+                assert path.is_file(), path
+            assert result_task_key(directory / f"{unit.label()}_desc-{desc}_conn.json") == controls
+        meta = json.loads(
+            (directory / f"{unit.label()}_desc-gcrev_conn.json").read_text(encoding="utf-8")
+        )
+        assert meta["Estimator"] == "gcrev"
+        assert (meta["Signed"], meta["Antisymmetric"]) == (False, False)
+
+
+def _check_forward_fit(root: Path, cfg: PipelineConfig, units: list[InputUnit], work: Path) -> None:
+    for unit in units:
+        ts = _prepared(unit, cfg, work)
+        sel = select_shared_order(ts, cfg.estimation)
+        directory = unit_dir(root, unit.entities(), unit.datatype)
+        stored = {
+            desc: read_connectivity(directory / f"{unit.label()}_desc-{desc}_conn.nc")
+            for desc in ("gc", "gcrev", "trgc")
+        }
+        refit = estimate(ts, "gc", cfg.estimation, sel).full
+        assert np.array_equal(refit.values, stored["gc"].values, equal_nan=True), unit.label()
+        # so the stored contrast is the contrast of the two stored layers
+        contrast = time_reversed_contrast(stored["gc"], stored["gcrev"])
+        assert np.array_equal(contrast.values, stored["trgc"].values, equal_nan=True)
+
+
+def test_reversed_forward_fit_equals_the_method_result(first_run: Run, pipeline_run: Any) -> None:
+    assert first_run.cfg.estimation.methods == ("gc",)
+    _check_forward_fit(first_run.root, first_run.cfg, first_run.units, first_run.out / "work")
+    # with an order selected by BIC
+    _check_forward_fit(
+        pipeline_run.root, pipeline_run.cfg, pipeline_run.units, pipeline_run.root.parent / "work"
+    )
+
+
+def test_ssgc_time_reversal_only_in_controls(pipeline_run_time_reversal: Any) -> None:
+    run = pipeline_run_time_reversal
+    cfg = run.cfg
+    assert cfg.estimation.methods == ("gc",)
+    assert run.summary.failed == 0
+    for unit in run.units:
+        directory = unit_dir(run.root, unit.entities(), unit.datatype)
+        stem = unit.label()
+        for desc in ("gcrev", "trgc", "ssgcrev", "ssgctr"):
+            for suffix in ("conn.nc", "conn.json", "edges.tsv"):
+                assert (directory / f"{stem}_desc-{desc}_{suffix}").is_file(), (stem, desc)
+        assert not (directory / f"{stem}_desc-ssgc_conn.json").exists()
+        meta = json.loads((directory / f"{stem}_desc-ssgctr_conn.json").read_text("utf-8"))
+        assert meta["Signed"] is True and meta["Antisymmetric"] is True
+        assert set(meta["Bands"]) == set(cfg.estimation.bands)
+        assert result_task_key(directory / f"{stem}_desc-ssgctr_conn.json") == _controls_key(
+            unit, cfg
+        )
+        edges = read_edges(directory / f"{stem}_desc-ssgctr_edges.tsv")
+        value = {
+            (s, t, b): v
+            for s, t, b, v in zip(edges.source, edges.target, edges.band, edges.value, strict=True)
+        }
+        assert set(edges.band) == set(cfg.estimation.bands)
+        for (s, t, b), v in value.items():
+            assert value[(t, s, b)] == -v, (stem, s, t, b)
+        rev = read_connectivity(directory / f"{stem}_desc-ssgcrev_conn.nc")
+        assert rev.provenance.method == "ssgc"
+        assert rev.provenance.parameters["check_order_stability"] is False
+        assert {"step": "time_reversed_input"} in rev.provenance.history
+
+
+def test_rerun_skips_the_controls_task_marked_by_the_last_contrast(
+    pipeline_run_time_reversal: Any, tmp_path: Path
+) -> None:
+    run = pipeline_run_time_reversal
+    out = tmp_path / "out"
+    shutil.copytree(run.root.parent, out)  # the fixture's output stays untouched
+    again = _run_units(run.bids, out, run.cfg, run.units)
+    assert (again.summary.done, again.summary.skipped, again.summary.failed) == (0, 10, 0)
+    # the ssgctr sidecar (last contrast) marks the controls task as done, not trgc's
+    unit = run.units[0]
+    directory = unit_dir(again.root, unit.entities(), unit.datatype)
+    (directory / f"{unit.label()}_desc-ssgctr_conn.json").unlink()
+    third = _run_units(run.bids, out, run.cfg, run.units)
+    assert (third.summary.done, third.summary.skipped, third.summary.failed) == (1, 9, 0)
+    marker = directory / f"{unit.label()}_desc-ssgctr_conn.json"
+    assert result_task_key(marker) == _controls_key(unit, run.cfg)
+
+
+def test_reversed_fit_uses_the_forward_order() -> None:
+    # On these data AIC selects order 3 on the record and order 2 on its time reversal.
+    ts = _var3(seed=12, n_times=600)
+    cfg = EstimationConfig(order="bic", order_max=8, params={"gc": {"order": "aic"}})
+    sel = select_shared_order(ts, cfg)
+    forward = estimate(ts, "gc", cfg, sel).full
+    assert forward.provenance.model_order == 3
+    assert forward.provenance.parameters["order"] == "aic"
+    results = dict(time_reversal_controls(ts, cfg, ControlsConfig(), sel))
+    rev = results["gcrev"].full
+    assert rev.provenance.model_order == forward.provenance.model_order
+    assert rev.provenance.parameters["order"] == 3
+    # the contrast is that of the unchanged forward fit (desc-gc) and the reversed fit
+    expected = time_reversed_contrast(forward, rev)
+    assert np.array_equal(results["trgc"].full.values, expected.values, equal_nan=True)
 
 
 def _run_units(bids: Path, out: Path, cfg: PipelineConfig, units: list[InputUnit]) -> Run:

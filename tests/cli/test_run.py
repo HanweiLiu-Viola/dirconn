@@ -124,22 +124,27 @@ def test_cli_refuses_changed_config(bids_tiny_copy: Path, tmp_path: Path):
 
 def test_cli_exit_code_1_when_one_task_fails(bids_tiny_copy: Path, tmp_path: Path):
     out = tmp_path / "out"
+    # pdc is broken, not gc: [estimation.gc] also applies to the time reversal of gc in the
+    # controls task (R6), which would fail too
+    config = TEST_CONFIG.replace('methods = ["gc"]', 'methods = ["gc", "pdc"]')
     proc = _participant(
         bids_tiny_copy,
         out,
-        _write_config(tmp_path),
+        _write_config(tmp_path, config),
         "--participant-label",
         "02",
         "--session-id",
         "ses-01",
         "--set",
-        "estimation.params.gc.order=100000",
+        "estimation.params.pdc.order=100000",
     )
     assert proc.returncode == 1, proc.stderr
-    assert "done 1, skipped 0, failed 1" in proc.stderr
+    # the controls task and gc are done, pdc fails
+    assert "done 2, skipped 0, failed 1" in proc.stderr
     (run_dir,) = _run_dirs(out)
-    assert _tasks(run_dir) == {"done": 1, "skipped": 0, "failed": 1}
-    assert len(list(run_dir.glob("crash-*"))) == 1
+    assert _tasks(run_dir) == {"done": 2, "skipped": 0, "failed": 1}
+    (crash,) = run_dir.glob("crash-*")
+    assert ":pdc" in crash.read_text(encoding="utf-8")
 
 
 def test_unknown_participant_exits_two(bids_tiny_copy: Path, tmp_path: Path):
@@ -403,6 +408,67 @@ def test_invalid_stored_config_exits_two(
     assert "dirconn-bids: error: " in err
     assert str(stored) in err
     assert "Traceback" not in err
+
+
+DESIGN_SECTION = """
+[design]
+conditions = ["MedOff", "MedOn"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("extra", "filters", "named"),
+    [
+        (["--task-id", "rest"], None, "--task-id"),
+        (["--run-id", "1"], None, "--run-id"),
+        ([], {"task": ["rest"]}, "'task' in --bids-filter-file"),
+        ([], {"acquisition": ["MedOff"]}, "'acquisition' in --bids-filter-file"),
+        ([], {"subject": ["01"], "run": ["1"]}, "'run' in --bids-filter-file"),
+    ],
+)
+def test_design_refuses_filters_that_change_the_pooling(
+    bids_tiny_copy: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    extra: list[str],
+    filters: dict[str, list[str]] | None,
+    named: str,
+):
+    # Ruling 17: a design pools over task, acq and run; filtering them would write a different
+    # pooling to the same pooled files
+    if filters is not None:
+        path = tmp_path / "filters.json"
+        path.write_text(json.dumps(filters), encoding="utf-8")
+        extra = [*extra, "--bids-filter-file", str(path)]
+    config = _write_config(tmp_path, TEST_CONFIG + DESIGN_SECTION)
+    code = _main(bids_tiny_copy, tmp_path / "out", config, "--skip-bids-validation", *extra)
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "dirconn-bids: error: " in err
+    assert "[design]" in err and named in err
+    assert "Traceback" not in err
+    assert not (tmp_path / "out").exists()
+
+
+def test_design_allows_subject_and_session_filters(
+    bids_tiny_copy: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    filters = tmp_path / "filters.json"
+    filters.write_text(json.dumps({"session": ["01"]}), encoding="utf-8")
+    config = _write_config(tmp_path, TEST_CONFIG + DESIGN_SECTION)
+    # an unknown participant stops the run at input discovery, after the filter check
+    code = _main(
+        bids_tiny_copy,
+        tmp_path / "out",
+        config,
+        "--skip-bids-validation",
+        "--participant-label",
+        "99",
+        "--bids-filter-file",
+        filters,
+    )
+    assert code == 2
+    assert "No recordings found" in capsys.readouterr().err
 
 
 def test_filter_file_resources_and_argv_reach_the_provenance(bids_tiny_copy: Path, tmp_path: Path):

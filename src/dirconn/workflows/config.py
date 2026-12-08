@@ -8,6 +8,7 @@ sections that change numerical results (it keys per-task caches).
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -16,6 +17,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dirconn.methods.registry import REGISTRY
@@ -29,9 +31,11 @@ __all__ = [
     "CORRECTION_METHODS",
     "SURROGATES",
     "ControlsConfig",
+    "DesignConfig",
     "EstimationConfig",
     "ExcludeEntry",
     "ExecutionConfig",
+    "FreqGrid",
     "InputConfig",
     "LockConfig",
     "OutputConfig",
@@ -259,6 +263,60 @@ def _default_bands() -> dict[str, tuple[float, float]]:
     return {"theta": (4.0, 8.0), "beta_low": (13.0, 20.0), "beta_high": (20.0, 30.0)}
 
 
+#: Keyword arguments of the spectral estimators that set the frequency axis themselves.
+_FREQUENCY_KEYS = frozenset({"freqs", "fmax", "n_freqs"})
+
+
+def _has_field(method: str, name: str) -> bool:
+    """Whether the estimator class of ``method`` has a field ``name``."""
+    cls = REGISTRY[method]
+    return dataclasses.is_dataclass(cls) and any(f.name == name for f in dataclasses.fields(cls))
+
+
+def _takes_freqs(method: str) -> bool:
+    """Whether the estimator class of ``method`` has a ``freqs`` field (and so gets the grid)."""
+    return _has_field(method, "freqs")
+
+
+class FreqGrid(_Section):
+    """An explicit, evenly spaced frequency grid; the TOML sub-table ``[estimation.freqs]``.
+
+    Parameters
+    ----------
+    start : float
+        First frequency in Hz, at least 0.
+    stop : float
+        Last frequency in Hz, above ``start`` and a whole number of steps from it.
+    step : float
+        Spacing in Hz, above 0.
+    """
+
+    start: float = Field(ge=0, allow_inf_nan=False)
+    stop: float = Field(allow_inf_nan=False)
+    step: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _check(self) -> FreqGrid:
+        if not self.stop > self.start:
+            raise ValueError(f"stop must be above start, got ({self.start}, {self.stop}).")
+        n = (self.stop - self.start) / self.step
+        if abs(n - round(n)) > 1e-9 * max(1.0, n):
+            raise ValueError(
+                f"stop - start must be a whole number of steps; ({self.stop} - {self.start}) / "
+                f"{self.step} = {n:g}. Change stop so that the grid ends on it."
+            )
+        return self
+
+    def values(self) -> np.ndarray:
+        """Return the grid, ``np.arange(start, stop + step / 2, step)`` clamped to ``stop``, in Hz.
+
+        ``np.arange`` may put the last point a few ulps above ``stop`` (``(0.1, 50, 0.1)`` ends
+        at ``50.00000000000001``); the clamp makes it end at ``stop`` exactly, so a grid ending at
+        the Nyquist frequency is accepted by the estimators. Points below ``stop`` are unchanged.
+        """
+        return np.minimum(np.arange(self.start, self.stop + self.step / 2, self.step), self.stop)
+
+
 class EstimationConfig(_Section):
     """Connectivity estimation.
 
@@ -277,8 +335,15 @@ class EstimationConfig(_Section):
         How a spectrum is reduced to one value per band.
     exclude_freqs : tuple of (float, float)
         Frequency ranges (for example line noise) excluded from band reduction.
+    freqs : FreqGrid or None
+        Explicit frequency axis of the estimators that take one (the classes with a ``freqs``
+        field); ``None`` keeps each estimator's own axis. With a grid, every band must lie
+        within ``[start, stop]``, and the methods that get the grid may not set ``freqs``,
+        ``fmax`` or ``n_freqs`` in ``params``.
     params : dict of str to dict
-        Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``.
+        Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``. Each key
+        must be a registry name, and in ``methods`` or, with ``controls.time_reversal``, in
+        ``controls.time_reversal_methods`` (`PipelineConfig` checks the latter).
     """
 
     methods: tuple[str, ...] = ("gc",)
@@ -287,7 +352,10 @@ class EstimationConfig(_Section):
     bands: dict[str, tuple[float, float]] = _default_bands()
     reduce: Literal["mean", "median", "max", "peak_freq"] = "mean"
     exclude_freqs: tuple[tuple[float, float], ...] = ()
+    freqs: FreqGrid | None = None
     params: dict[str, dict[str, Any]] = {}
+
+    _freqs_null = field_validator("freqs", mode="before")(_null_sentinel)
 
     @model_validator(mode="before")
     @classmethod
@@ -333,13 +401,35 @@ class EstimationConfig(_Section):
                 raise ValueError(
                     f"exclude_freqs range must satisfy 0 <= lo < hi, got ({lo}, {hi})."
                 )
-        stray = [m for m in self.params if m not in self.methods]
-        if stray:
-            raise ValueError(f"params given for method(s) {stray} that are not in methods.")
+        # whether a params method is in `methods` is checked by PipelineConfig, which also knows
+        # controls.time_reversal_methods (R7); only unknown names are refused here
+        unknown_params = [m for m in self.params if m not in REGISTRY]
+        if unknown_params:
+            raise ValueError(
+                f"params given for unknown method(s) {unknown_params}; "
+                f"available: {sorted(REGISTRY)}."
+            )
         if "bands" in self.params.get("psi", {}):
             raise ValueError(
                 "psi takes its bands from estimation.bands; remove bands from [estimation.psi]."
             )
+        if self.freqs is not None:
+            grid = self.freqs
+            for name, (lo, hi) in self.bands.items():
+                if lo < grid.start or hi > grid.stop:
+                    raise ValueError(
+                        f"band {name!r} ({lo}, {hi}) Hz is not inside the grid estimation.freqs "
+                        f"({grid.start} to {grid.stop} Hz); every band must lie within it."
+                    )
+            for method, kwargs in self.params.items():
+                if method not in REGISTRY or not _takes_freqs(method):
+                    continue  # this estimator keeps its own frequency axis
+                clash = sorted(_FREQUENCY_KEYS & set(kwargs))
+                if clash:
+                    raise ValueError(
+                        f"[estimation.{method}] sets {clash}, which conflicts with "
+                        "estimation.freqs; give the frequency axis in one place only."
+                    )
         return self
 
 
@@ -391,12 +481,46 @@ class ControlsConfig(_Section):
     ----------
     time_reversal : bool
         Also compute time-reversed controls.
+    time_reversal_methods : tuple of str
+        Methods whose time reversal is computed when ``time_reversal`` is set: each is fitted
+        on the time-reversed record (``desc-<m>rev``) and contrasted with its fit on the record
+        (``desc-<m>tr``; ``desc-trgc`` for gc). Each must be a method whose ``MethodInfo`` has
+        ``supports_time_reversal`` (gc, ssgc); no repeats; not empty when ``time_reversal`` is
+        set. They need not be in ``estimation.methods``. For a frequency-resolved method (ssgc)
+        `PipelineConfig` requires ``estimation.reduce`` to be ``"mean"`` or ``"median"``, which
+        keep the contrast antisymmetric in its bands.
     spectral_range_check : bool
         Check that the requested bands lie within the usable spectral range.
     """
 
     time_reversal: bool = True
+    time_reversal_methods: tuple[str, ...] = ("gc",)
     spectral_range_check: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> ControlsConfig:
+        allowed = sorted(m for m, cls in REGISTRY.items() if cls.info.supports_time_reversal)
+        bad = [m for m in self.time_reversal_methods if m not in allowed]
+        if bad:
+            raise ValueError(
+                f"time_reversal_methods {bad} do not support time reversal; allowed: {allowed}."
+            )
+        repeated = sorted(
+            {m for m in self.time_reversal_methods if self.time_reversal_methods.count(m) > 1}
+        )
+        if repeated:
+            raise ValueError(f"time_reversal_methods has repeated method(s) {repeated}.")
+        if self.time_reversal and not self.time_reversal_methods:
+            raise ValueError(
+                "time_reversal_methods must not be empty when time_reversal is set; "
+                "set time_reversal = false to turn the control off."
+            )
+        return self
+
+
+#: Band reductions that keep an antisymmetric spectrum antisymmetric (``max`` of ``-x`` is
+#: ``-min x``, and ``peak_freq`` gives a frequency).
+_ANTISYMMETRIC_REDUCE: tuple[str, ...] = ("mean", "median")
 
 
 class OutputConfig(_Section):
@@ -426,6 +550,81 @@ class ExecutionConfig(_Section):
     fail_fast: bool = False
 
 
+#: A BIDS label: letters and digits only. Use ``fullmatch``: ``$`` also matches before a final
+#: newline.
+_BIDS_LABEL = re.compile(r"[A-Za-z0-9]+")
+
+_DesignEntity = Literal["task", "acq", "run"]
+
+
+class DesignConfig(_Section):
+    """A paired design: two conditions per subject, each pooled from several recordings.
+
+    The optional ``[design]`` section. Recordings of a subject that share a value of
+    ``condition_entity`` form one condition and are concatenated into one analysis unit;
+    the two conditions are then cut to the same number of valid samples and fitted with a
+    shared model order.
+
+    Parameters
+    ----------
+    condition_entity : {"task", "acq", "run"}
+        BIDS entity whose value names the condition. ``ses`` is not supported: it places the
+        design record.
+    conditions : tuple of (str, str)
+        The two condition values, distinct BIDS labels (letters and digits).
+    combine_over : tuple of {"task", "acq", "run"}
+        Entities whose values are pooled within a condition; no repeats, and not
+        ``condition_entity``.
+    combined_task_label : str
+        ``task`` label of the pooled units, a BIDS label.
+    shared_order : {"max"}
+        How the shared model order is taken from the two conditions' orders.
+    match_samples : {"first"}
+        How the conditions are cut to the same number of valid samples: the first ones are
+        kept.
+    min_valid_seconds : float
+        Fewest valid seconds a condition may have after the cut; a subject below it is skipped.
+    """
+
+    condition_entity: _DesignEntity = "acq"
+    conditions: tuple[str, str]
+    combine_over: tuple[_DesignEntity, ...] = ("task", "run")
+    combined_task_label: str = "pooled"
+    shared_order: Literal["max"] = "max"
+    match_samples: Literal["first"] = "first"
+    min_valid_seconds: float = Field(default=60.0, gt=0, allow_inf_nan=False)
+
+    @field_validator("conditions")
+    @classmethod
+    def _conditions_are_labels(cls, value: tuple[str, str]) -> tuple[str, str]:
+        bad = [c for c in value if not _BIDS_LABEL.fullmatch(c)]
+        if bad:
+            raise ValueError(f"conditions must be BIDS labels (letters and digits), got {bad}.")
+        if value[0] == value[1]:
+            raise ValueError(f"the two conditions must differ, got {list(value)}.")
+        return value
+
+    @field_validator("combined_task_label")
+    @classmethod
+    def _task_label_is_a_label(cls, value: str) -> str:
+        if not _BIDS_LABEL.fullmatch(value):
+            raise ValueError(
+                f"combined_task_label must be a BIDS label (letters and digits), got {value!r}."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _check(self) -> DesignConfig:
+        if len(set(self.combine_over)) != len(self.combine_over):
+            raise ValueError(f"combine_over has repeated entities: {list(self.combine_over)}.")
+        if self.condition_entity in self.combine_over:
+            raise ValueError(
+                f"combine_over must not contain the condition entity {self.condition_entity!r}; "
+                "recordings of different conditions are never pooled."
+            )
+        return self
+
+
 class PipelineConfig(_Section):
     """The full pipeline configuration.
 
@@ -435,6 +634,12 @@ class PipelineConfig(_Section):
         Must be 1.
     input, prepare, estimation, statistics, controls, output, execution
         The sections; see their classes.
+    design : DesignConfig or None
+        The optional paired design (``[design]``); ``None`` analyses every recording on its
+        own. With a design, ``[estimation.<m>]`` may not set ``order`` for an estimator with an
+        ``order`` field: both conditions are fitted at the design's shared order. Nor may
+        ``estimation.methods`` or ``controls.time_reversal_methods`` name a method without mask
+        support (``MethodInfo.supports_mask``): a pooled series always carries a mask.
     """
 
     schema_version: int = _SCHEMA_VERSION
@@ -445,6 +650,9 @@ class PipelineConfig(_Section):
     controls: ControlsConfig = ControlsConfig()
     output: OutputConfig = OutputConfig()
     execution: ExecutionConfig = ExecutionConfig()
+    design: DesignConfig | None = None
+
+    _design_null = field_validator("design", mode="before")(_null_sentinel)
 
     @model_validator(mode="after")
     def _check(self) -> PipelineConfig:
@@ -452,6 +660,52 @@ class PipelineConfig(_Section):
             raise ValueError(
                 f"unsupported schema_version {self.schema_version}; expected {_SCHEMA_VERSION}."
             )
+        configured = set(self.estimation.methods)
+        if self.controls.time_reversal:
+            configured |= set(self.controls.time_reversal_methods)
+        stray = [m for m in self.estimation.params if m not in configured]
+        if stray:
+            raise ValueError(
+                f"params given for method(s) {stray} that are not in methods (nor in "
+                "controls.time_reversal_methods with controls.time_reversal set)."
+            )
+        if self.controls.time_reversal and self.estimation.reduce not in _ANTISYMMETRIC_REDUCE:
+            banded = [
+                m
+                for m in self.controls.time_reversal_methods
+                if REGISTRY[m].info.frequency_resolved
+            ]
+            if banded:
+                raise ValueError(
+                    f"estimation.reduce = {self.estimation.reduce!r} does not keep the "
+                    f"time-reversed contrast of {banded} antisymmetric in its bands; use one of "
+                    f"{list(_ANTISYMMETRIC_REDUCE)}, or remove {banded} from "
+                    "controls.time_reversal_methods."
+                )
+        if self.design is not None:
+            ordered = [
+                m
+                for m, kwargs in self.estimation.params.items()
+                if "order" in kwargs and _has_field(m, "order")
+            ]
+            if ordered:
+                tables = ", ".join(f"[estimation.{m}] order" for m in ordered)
+                raise ValueError(
+                    f"{tables}: with [design] both conditions are fitted at the design's shared "
+                    "order (selected by estimation.order, or estimation.order itself when fixed); "
+                    f"remove {tables}."
+                )
+            used = list(self.estimation.methods)
+            if self.controls.time_reversal:
+                used += [m for m in self.controls.time_reversal_methods if m not in used]
+            maskless = [m for m in used if not REGISTRY[m].info.supports_mask]
+            if maskless:
+                raise ValueError(
+                    f"method(s) {maskless} do not support masked samples, but with [design] "
+                    "every pooled series carries a mask (the boundaries between the concatenated "
+                    "recordings, and the samples after the first n_keep valid ones); remove "
+                    f"{maskless} from estimation.methods and controls.time_reversal_methods."
+                )
         fs = self.prepare.resample_hz
         if fs is not None:
             nyquist = fs / 2.0
@@ -461,6 +715,12 @@ class PipelineConfig(_Section):
                         f"band {name!r} upper edge {hi} Hz is not below the Nyquist frequency "
                         f"{nyquist} Hz (resample_hz={fs})."
                     )
+            grid = self.estimation.freqs
+            if grid is not None and grid.stop > nyquist:
+                raise ValueError(
+                    f"estimation.freqs stop {grid.stop} Hz is above the Nyquist frequency "
+                    f"{nyquist} Hz (resample_hz={fs})."
+                )
         if self.statistics.test == "analytic":
             banded = [m for m in self.estimation.methods if REGISTRY[m].info.frequency_resolved]
             if banded:
@@ -600,13 +860,16 @@ def analysis_hash(cfg: PipelineConfig) -> str:
     -------
     str
         Digest over ``prepare``, ``estimation``, ``statistics`` and ``controls``, plus
-        ``input.exclude`` when it is not empty; the rest of ``input``, ``output`` and
-        ``execution`` leave it unchanged.
+        ``input.exclude`` when it is not empty and ``design`` when it is set; the rest of
+        ``input``, ``output`` and ``execution`` leave it unchanged. A configuration without
+        either keeps the digest it had before these keys existed.
     """
     dump = cfg.model_dump(mode="json")
     hashed = {k: dump[k] for k in ("prepare", "estimation", "statistics", "controls")}
     if cfg.input.exclude:
         hashed["input_exclude"] = dump["input"]["exclude"]
+    if cfg.design is not None:
+        hashed["design"] = dump["design"]
     return _digest(hashed)
 
 
@@ -624,11 +887,12 @@ def _scalar(value: Any) -> str:
     raise TypeError(f"cannot write {type(value).__name__} value {value!r} as TOML.")
 
 
-_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+#: A TOML bare key; matched with ``fullmatch`` (``$`` would let a final newline through).
+_BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def _key(name: str) -> str:
-    return name if _BARE_KEY.match(name) else json.dumps(name)
+    return name if _BARE_KEY.fullmatch(name) else json.dumps(name)
 
 
 def _is_table_array(value: Any) -> bool:

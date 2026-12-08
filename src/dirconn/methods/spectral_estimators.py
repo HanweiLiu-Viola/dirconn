@@ -421,6 +421,7 @@ class SSGC(_SpectralVAR):
         frequency_resolved=True,
         assumptions=STANDARD_ASSUMPTIONS,
         supports_mask=True,
+        supports_time_reversal=True,
     )
 
     _needs_stable_model: ClassVar[bool] = True

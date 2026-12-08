@@ -870,8 +870,12 @@ def _missing_rows(subject: SubjectOutputs, unit: UnitOutputs) -> list[dict[str, 
             key = f"{unit.label}:{method}"
             rows.append(row(f"{method}/*", "task failed" if key in failed else "not run", key))
     if unit.control is None:
+        reversed_methods = _cfg(config, "controls", "time_reversal_methods")
         if _cfg(config, "controls", "time_reversal") is False:
             reason, key = "time_reversal is off", ""
+        elif isinstance(reversed_methods, list) and "gc" not in reversed_methods:
+            # a configuration without the key (0.2) reverses gc only, its default
+            reason, key = "gc is not in controls.time_reversal_methods", ""
         else:
             key = f"{unit.label}:controls"
             reason = "controls task failed" if key in failed else "controls task failed or not run"
@@ -895,16 +899,28 @@ def _errors_body(subject: SubjectOutputs, unit_reports: Mapping[str, Sequence[Re
     root = subject.root
     rows: list[dict[str, Any]] = [
         {
-            "kind": "task failed",
+            "kind": "task failed" if f.reason is None else "design failed",
             "label": f.label,
             "reportlet": "",
-            "reason": "task failed",
+            "reason": f.reason or "task failed",
             "run_dir": _relative(f.run_dir, root),
             "crash_file": "" if f.crash_file is None else _relative(f.crash_file, root),
         }
         for f in subject.failures
     ]
     n_failed = len(rows)
+    rows.extend(
+        {
+            "kind": "design skipped",
+            "label": s.plan,
+            "reportlet": "",
+            "reason": s.reason,
+            "run_dir": _relative(s.run_dir, root),
+            "crash_file": "",
+        }
+        for s in subject.skipped_plans
+    )
+    n_skipped = len(subject.skipped_plans)
     for unit in subject.units:
         rows.extend(_missing_rows(subject, unit))
     n_build = 0
@@ -922,8 +938,12 @@ def _errors_body(subject: SubjectOutputs, unit_reports: Mapping[str, Sequence[Re
                         "crash_file": "",
                     }
                 )
-    n_missing = len(rows) - n_failed - n_build
-    status: Status = "fail" if n_failed or n_build else ("info" if n_missing else "pass")
+    n_missing = len(rows) - n_failed - n_skipped - n_build
+    status: Status = (
+        "fail"
+        if n_failed or n_build
+        else ("warn" if n_skipped else ("info" if n_missing else "pass"))
+    )
     if not rows:
         caption = "No task failed and no reportlet is missing."
     else:
@@ -931,7 +951,17 @@ def _errors_body(subject: SubjectOutputs, unit_reports: Mapping[str, Sequence[Re
             f"{n_failed} failed task(s), {n_build} reportlet(s) that could not be built and "
             f"{n_missing} reportlet(s) that are absent."
         )
-    return _Body(caption, status, table=rows, data={"failed": n_failed, "built": n_build})
+        if n_skipped:
+            caption += (
+                f" {n_skipped} design plan(s) of this subject were skipped, so they have no "
+                "results."
+            )
+    return _Body(
+        caption,
+        status,
+        table=rows,
+        data={"failed": n_failed, "built": n_build, "skipped_plans": n_skipped},
+    )
 
 
 def _short_hash(value: Any) -> str:
@@ -947,20 +977,17 @@ def _overview_body(
     rows = []
     hashes: dict[str, str] = {}
     for unit in subject.units:
-        run = subject.latest_run_for(unit.label)
-        provenance = (run.provenance if run is not None else None) or {}
-        entry: Mapping[str, Any] = next(
-            (i for i in provenance.get("inputs") or [] if i.get("label") == unit.label), {}
-        )
+        inputs = subject.inputs_of(unit.label)
+        provenance = (inputs.run.provenance if inputs is not None else None) or {}
         image = provenance.get("image") or {}
-        full = entry.get("sha256")
+        full = None if inputs is None else inputs.sha256
         if full:
-            hashes[unit.label] = str(full)
+            hashes[unit.label] = full
         bands = sorted({b for o in unit.methods.values() for b in (o.sidecar.get("Bands") or {})})
         rows.append(
             {
                 "unit": unit.label,
-                "input_files": [PurePosixPath(str(f)).name for f in entry.get("files") or []],
+                "input_files": [PurePosixPath(f).name for f in (inputs.files if inputs else ())],
                 "sha256": _short_hash(full),
                 "methods": ", ".join(sorted(unit.methods)),
                 "bands": ", ".join(bands),
@@ -1047,11 +1074,12 @@ def build_reportlets(root: Path, subject: str) -> list[Path]:
     Returns
     -------
     list of Path
-        The files written. Empty when the subject has neither results nor failed tasks.
+        The files written. Empty when the subject has no results, no failed task and no
+        skipped design plan.
     """
     root = Path(root)
     outputs = collect_subject(root, subject)
-    if not outputs.units and not outputs.failures:
+    if not outputs.units and not outputs.failures and not outputs.skipped_plans:
         return []
     unit_reports = {u.label: _build_unit(outputs, u) for u in outputs.units}
     written: list[Path] = []

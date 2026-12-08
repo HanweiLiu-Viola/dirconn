@@ -312,6 +312,9 @@ def write_result(
     node_kinds: Sequence[str] | None = None,
     sfreq: float | None = None,
     statistics_note: str | None = None,
+    node_regions: Sequence[str | None] | None = None,
+    node_hemispheres: Sequence[str | None] | None = None,
+    design: Mapping[str, Any] | None = None,
 ) -> ResultFiles:
     """Write the NetCDF file, the (optional) long edge table and the sidecar of one result.
 
@@ -356,6 +359,15 @@ def write_result(
         omitted when ``None``.
     statistics_note : str, optional
         Why the result was not tested (``StatisticsNote``); omitted when ``None``.
+    node_regions : sequence of str or None, optional
+        Region label of each entry of ``conn.source`` (``NodeRegions`` in the sidecar), ``None``
+        (JSON ``null``) for a node without one; omitted when ``None``.
+    node_hemispheres : sequence of str or None, optional
+        Hemisphere of each entry of ``conn.source`` (``NodeHemispheres`` in the sidecar), ``None``
+        (JSON ``null``) for a node without one; omitted when ``None``.
+    design : mapping, optional
+        Design block of a result estimated on a pooled unit, written as given (``Design``);
+        omitted when ``None``.
 
     Returns
     -------
@@ -365,15 +377,22 @@ def write_result(
     Raises
     ------
     ValueError
-        If ``node_kinds`` does not have one entry per node.
+        If ``node_kinds``, ``node_regions`` or ``node_hemispheres`` does not have one entry per
+        node.
 
     Notes
     -----
     The sidecar is written last and atomically: it carries the task key that marks the task as
     done, so a run interrupted before it (or failing while writing the table) is redone.
     """
-    if node_kinds is not None and len(node_kinds) != len(conn.source):
-        raise ValueError(f"node_kinds has {len(node_kinds)} entries for {len(conn.source)} nodes.")
+    per_node = {
+        "node_kinds": node_kinds,
+        "node_regions": node_regions,
+        "node_hemispheres": node_hemispheres,
+    }
+    for name, entries in per_node.items():
+        if entries is not None and len(entries) != len(conn.source):
+            raise ValueError(f"{name} has {len(entries)} entries for {len(conn.source)} nodes.")
     directory = unit_dir(root, entities, datatype)
     directory.mkdir(parents=True, exist_ok=True)
     nc = directory / filename(entities, desc=desc, suffix="conn", ext=".nc")
@@ -385,16 +404,27 @@ def write_result(
         _edge_rows(conn, bands, tests).to_csv(edges, sep="\t", index=False, na_rep="n/a")
 
     prov = conn.provenance
+    signed, antisymmetric = _value_flags(conn)
+    directed = _is_directed(conn)
+    if antisymmetric and directed:
+        orientation = (
+            "values[i, j] is the net flow from NodeLabels[i] to NodeLabels[j] "
+            "(values[j, i] = -values[i, j])"
+        )
+    elif antisymmetric:
+        orientation = (
+            "values[i, j] is signed and values[j, i] = -values[i, j]; "
+            "the sign does not give a direction"
+        )
+    else:
+        orientation = "values[i, j] is the influence of NodeLabels[i] on NodeLabels[j]"
     meta: dict[str, Any] = {
         "Measure": prov.method,
-        "Directed": _is_directed(conn),
+        "Directed": directed,
         "Estimator": desc,
         "Parameters": prov.parameters,
         "NodeLabels": list(conn.source),
-        "Description": (
-            f"{prov.method} connectivity; values[i, j] is the influence of NodeLabels[i] "
-            "on NodeLabels[j]."
-        ),
+        "Description": f"{prov.method} connectivity; {orientation}.",
         "Sources": [_source_name(p, bids_dir) for p in sources],
         "TaskKey": task_key,
         "DirconnVersion": metadata.version("dirconn"),
@@ -402,9 +432,15 @@ def write_result(
         "Statistics": _statistics(tests),
     }
     meta["Bands"] = _band_limits(bands)
-    meta["Signed"], meta["Antisymmetric"] = _value_flags(conn)
+    meta["Signed"], meta["Antisymmetric"] = signed, antisymmetric
     if node_kinds is not None:
         meta["NodeKinds"] = list(node_kinds)
+    if node_regions is not None:
+        meta["NodeRegions"] = list(node_regions)
+    if node_hemispheres is not None:
+        meta["NodeHemispheres"] = list(node_hemispheres)
+    if design is not None:
+        meta["Design"] = design
     if sfreq is not None:
         meta["SamplingFrequency"] = float(sfreq)
     if statistics_note is not None:

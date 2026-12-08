@@ -6,10 +6,11 @@ from dirconn.io.readers import read_unit
 from dirconn.workflows.config import (
     ControlsConfig,
     EstimationConfig,
+    FreqGrid,
     PrepareConfig,
     StatisticsConfig,
 )
-from dirconn.workflows.steps.control import time_reversal_control
+from dirconn.workflows.steps.control import time_reversal_controls
 from dirconn.workflows.steps.estimate import build_estimator, estimate
 from dirconn.workflows.steps.prepare import prepare
 from dirconn.workflows.steps.test import test_significance as run_significance
@@ -73,13 +74,14 @@ def test_params_override_order(ts):
     assert build_estimator("gc", _cfg(order=3)).order == 3
 
 
-def test_time_reversal_control_returns_trgc(ts):
+def test_time_reversal_controls_return_gcrev_and_trgc(ts):
     cfg = _cfg()
-    assert time_reversal_control(ts, cfg, ControlsConfig(time_reversal=False)) is None
-    out = time_reversal_control(ts, cfg, ControlsConfig(time_reversal=True))
-    assert out is not None
-    assert out.values.shape[:2] == (4, 4)
-    assert out.provenance.method == "trgc"
+    assert time_reversal_controls(ts, cfg, ControlsConfig(time_reversal=False), None) == []
+    out = dict(time_reversal_controls(ts, cfg, ControlsConfig(time_reversal=True), None))
+    assert list(out) == ["gcrev", "trgc"]
+    assert out["trgc"].full.values.shape[:2] == (4, 4)
+    assert out["trgc"].full.provenance.method == "trgc"
+    assert out["gcrev"].full.provenance.method == "gc"
 
 
 def test_surrogate_test_of_every_band_shares_the_surrogates(ts):
@@ -140,9 +142,10 @@ def test_masked_data_with_unsupported_method_gets_a_clear_error(ts):
     masked = dataclasses.replace(ts, valid=valid)
     with pytest.raises(ValueError, match="does not support masked data"):
         estimate(masked, "te", _cfg())
-    out = time_reversal_control(masked, _cfg(), ControlsConfig(time_reversal=True))
-    assert out is not None
-    assert out.provenance.details["masks"]["n_valid"] < masked.n_times * masked.n_trials
+    out = dict(time_reversal_controls(masked, _cfg(), ControlsConfig(time_reversal=True), None))
+    for desc in ("gcrev", "trgc"):
+        details = out[desc].full.provenance.details
+        assert details["masks"]["n_valid"] < masked.n_times * masked.n_trials, desc
 
 
 @pytest.mark.parametrize("method", ["mtgc", "imcoh", "psi", "wdtf"])
@@ -299,3 +302,44 @@ def test_psi_bonferroni_corrects_each_pair_once(ts):
         np.testing.assert_array_equal(t.adjusted, expected, strict=False)
         upper = np.triu(np.ones((4, 4), bool), 1)
         np.testing.assert_allclose(t.adjusted[upper], np.minimum(1, t.pvalues[upper] * 6))
+
+
+def test_method_kwargs_puts_the_grid_on_spectral_var_methods(ts):
+    from dirconn.workflows.steps.estimate import method_kwargs
+
+    hand = np.arange(1.0, 60.5, 0.5)
+    cfg = _cfg(methods=("ssgc", "gc", "mtgc"), freqs=FreqGrid(start=1.0, stop=60.0, step=0.5))
+    for record in (None, ts):
+        kwargs = method_kwargs("ssgc", cfg, record)
+        assert kwargs["freqs"].tobytes() == hand.tobytes()
+        assert "fmax" not in kwargs and "n_freqs" not in kwargs
+        assert "freqs" not in method_kwargs("gc", cfg, record)
+        assert "freqs" not in method_kwargs("mtgc", cfg, record)  # R13: own frequency axis
+    assert "freqs" not in method_kwargs("ssgc", _cfg(methods=("ssgc",)), ts)  # no grid configured
+    slow = TimeSeries.from_array(np.zeros((4, 1000)), sfreq=100.0, names=list(ts.names))
+    with pytest.raises(ValueError, match="Nyquist") as exc:
+        method_kwargs("ssgc", cfg, slow)
+    assert "100" in str(exc.value)
+    est = estimate(ts, "ssgc", cfg)
+    assert np.asarray(est.full.freqs).tobytes() == hand.tobytes()
+
+
+def test_time_varying_methods_with_a_freqs_field_get_the_grid(ts):
+    from dirconn.workflows.steps.estimate import method_kwargs
+
+    grid = FreqGrid(start=1.0, stop=60.0, step=0.5)
+    cfg = _cfg(methods=("adtf", "tpdc", "wdtf"), freqs=grid)
+    for method in ("adtf", "tpdc", "wdtf"):
+        assert method_kwargs(method, cfg, ts)["freqs"].tobytes() == grid.values().tobytes()
+
+
+def test_a_grid_ending_at_the_record_nyquist_runs():
+    rng = np.random.default_rng(0)
+    record = TimeSeries.from_array(
+        rng.standard_normal((3, 3000)), sfreq=100.0, names=["a", "b", "c"]
+    )
+    cfg = _cfg(methods=("dtf",), freqs=FreqGrid(start=1.0, stop=50.0, step=0.1))
+    est = estimate(record, "dtf", cfg)
+    freqs = np.asarray(est.full.freqs)
+    assert freqs[-1] == 50.0
+    assert freqs.size == 491

@@ -55,7 +55,9 @@ Summary
    full value is kept in the reportlet file), the methods and bands that have results,
    the start and end of the run that wrote them, the dirconn version, the Docker image tag and
    revision (``not recorded`` outside the image) and the git commit of a source install. The status is
-   the worst of every reportlet of the subject.
+   the worst of every reportlet of the subject. With ``[design]`` a row is a pooled unit: its input
+   files are those of the recordings it concatenates, and its SHA-256 is the pooled unit's digest
+   (``design.units`` in ``provenance.json``, see :doc:`outputs`).
 
 Input
    *What was analysed?* ``prep/nodes`` (node names and kinds) and ``prep/record`` (sampling
@@ -69,7 +71,8 @@ Diagnostics
    order selection and so on, as each method records them) and the checks drawn from the recording
    itself, with their status and detail text. ``diag/order`` is the selection of the VAR order: the
    curves of the information criteria and the selected order. The order is chosen once per recording,
-   so there is one figure per recording; with a fixed ``estimation.order`` it is a one-line note.
+   so there is one figure per recording (with ``[design]`` both pooled units of a design show the
+   selection that gave the shared order); with a fixed ``estimation.order`` it is a one-line note.
    ``diag/psd`` is the power spectral density of the prepared channels with the analysed bands, shown
    when ``controls.spectral_range_check`` is on.
 
@@ -197,6 +200,15 @@ run directory and crash file (relative to ``OUTPUT_DIR/dirconn``) of a failed ta
 ``task failed``
    The last progress line of the task in the run logs says it failed; ``crash_file`` is the traceback.
    A task that failed once and was done by a later run is not listed.
+``design failed``
+   With ``[design]``, a plan of the subject (label ``<plan label>:design``) that could not be read or
+   planned; the reason starts with ``error:`` and ``crash_file`` is ``crash-design-<plan label>.txt``.
+   It makes the section ``FAIL``, also when the run stopped before any task (``execution.fail_fast``).
+   A plan that a later run planned is not listed.
+``design skipped``
+   With ``[design]``, a plan of the subject that was skipped without an error (``missing
+   condition``, ``incompatible: ...``, ``too little valid data: ...``), with its reason. It has no
+   results, and it makes the section ``WARN``.
 ``missing reportlet``
    A reportlet that the report expects is absent. The reason is one of: ``task failed`` or ``not run`` (a method of ``estimation.methods`` without a result);
    ``time_reversal is off``; ``controls task failed`` or ``controls task failed or not run`` (no
@@ -230,7 +242,12 @@ without dirconn, or with ``dirconn.reports.reportlet.read_reportlets``.
 
 The methods text is in ``logs/CITATION.html``, ``.md``, ``.tex`` and ``.bib``: the same paragraphs and
 references in four formats, covering every subject of the dataset. Its sentence on the model
-order summarises all recordings (range and median of the selected orders). Its last paragraph says
+order summarises all recordings (range and median of the selected orders). With ``[design]`` that
+paragraph describes the pooling instead: the condition entity and conditions, the pooled entities
+and the combined task label, the cut to the first ``n_keep`` valid samples, and the order selected
+per condition with the larger used for both (or the fixed order), each summarised over the designs.
+With ``estimation.freqs`` the frequency grid is stated, and every method of
+``controls.time_reversal_methods`` gets a sentence on its time-reversed contrast. Its last paragraph says
 that the measures are predictive, not interventional.
 
 Reading a report

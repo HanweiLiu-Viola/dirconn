@@ -125,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     resources.add_argument(
         "--resource-monitor",
         action="store_true",
-        help="Record CPU time and peak memory per step (not implemented in dirconn 0.2.0).",
+        help="Record CPU time and peak memory per step (not implemented).",
     )
 
     other = parser.add_argument_group("other")

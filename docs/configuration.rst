@@ -17,12 +17,17 @@ The file
 --------
 
 * **Sections.** ``[input]``, ``[prepare]`` (with ``[prepare.lock]``), ``[estimation]`` (with
-  ``[estimation.bands]`` and one sub-table per method), ``[statistics]``, ``[controls]``, ``[output]``
-  and ``[execution]``, plus the top-level ``schema_version``.
+  ``[estimation.bands]``, the optional ``[estimation.freqs]`` and one sub-table per method),
+  ``[statistics]``, ``[controls]``, ``[output]``, ``[execution]`` and the optional ``[design]``,
+  plus the top-level ``schema_version``.
 * **No null in TOML.** TOML has no null value, so the nullable fields (``prepare.resample_hz`` and
   ``input.description``) are switched off with the string ``"null"`` (any case), in the file or with
   ``--set key=null``. The configuration that dirconn writes back (``dirconn.toml`` in the output)
-  uses the same string.
+  uses the same string. ``estimation.freqs`` is unset by default and is written back as
+  ``freqs = "null"``; it is switched on (a ``[estimation.freqs]`` sub-table) or off in the file
+  only. ``--set estimation.freqs.<field>=...`` changes a grid that is set. The same holds for the
+  ``[design]`` section: unset, it is written back as the top-level ``design = "null"``, and
+  ``--set design.<field>=...`` changes a design that is set.
 * **Per-method options.** A sub-table of ``[estimation]`` that is not one of its fields holds the
   keyword arguments of the estimator of that name:
 
@@ -35,12 +40,15 @@ The file
      method = "state_space"
 
   It is stored as ``estimation.params.gc.method``. Options may be given only for methods listed in
-  ``estimation.methods``; an option the estimator does not have makes its task fail.
+  ``estimation.methods`` and, with ``controls.time_reversal`` set, in
+  ``controls.time_reversal_methods`` (whose time reversal uses them); an option the estimator does
+  not have makes its task fail.
   ``dirconn-bids list-methods`` lists the method names, and :doc:`api` the options of each
   estimator. ``estimation.order`` and ``estimation.order_max`` are passed as ``order`` and
   ``max_order`` to the estimators that have these options, unless the sub-table sets them.
 * **Checks across sections.** With ``prepare.resample_hz`` set, every band's upper edge must lie below
-  half of it (the Nyquist frequency). ``statistics.test = "analytic"`` is refused when
+  half of it (the Nyquist frequency), and ``estimation.freqs`` must not end above it.
+  ``statistics.test = "analytic"`` is refused when
   ``estimation.methods`` lists a frequency-resolved method (see ``statistics.test``).
 
 Hashes
@@ -48,7 +56,8 @@ Hashes
 
 ``config_hash`` (printed by ``validate-config`` and recorded in ``provenance.json``) is a digest of
 the whole configuration. ``analysis_hash`` covers only the sections that change the numbers:
-``prepare``, ``estimation``, ``statistics`` and ``controls``. It is part of every task key, and an
+``prepare``, ``estimation``, ``statistics`` and ``controls``, plus ``input.exclude`` when it is not
+empty and ``design`` when it is set. It is part of every task key, and an
 output directory refuses a run whose analysis hash or ``input`` section differ from the ones it was
 created with; ``output`` and ``execution`` may change between runs (see :doc:`usage`).
 
@@ -231,10 +240,13 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
      - ``"bic"``
      - Model order of the model-based methods, or the criterion that selects it. A
        criterion selects the order **once per recording**, on the prepared record, and
-       every method with an order (and TRGC) uses it, also on the surrogates of its test;
-       the null distribution therefore does not include the variability of the
-       selection. The selection (criterion curves) is in each result's provenance and in
-       the recording's diagnostics file. An ``order`` in a method's sub-table wins.
+       every method with an order (and the time-reversal controls) uses it, also on the
+       surrogates of its test; the null distribution therefore does not include the
+       variability of the selection. With ``[design]`` it selects once per condition and
+       both conditions use the larger order (``design.shared_order``). The selection
+       (criterion curves) is in each result's provenance and in the recording's
+       diagnostics file. An ``order`` in a method's sub-table wins; with ``[design]`` it is
+       refused.
    * - ``estimation.order_max``
      - integer >= 1
      - ``30``
@@ -249,12 +261,27 @@ other recordings run on. Without cleaning nothing is cropped, as in dirconn 0.2.
    * - ``estimation.reduce``
      - ``"mean"``, ``"median"``, ``"max"`` or ``"peak_freq"``
      - ``"mean"``
-     - How a spectrum is reduced to the value of a band.
+     - How a spectrum is reduced to the value of a band. ``"max"`` and ``"peak_freq"`` are refused
+       when ``controls.time_reversal_methods`` holds ``ssgc`` (see there).
    * - ``estimation.exclude_freqs``
      - list of ``[low, high]`` in Hz
      - ``[]``
      - Frequency ranges (for example line noise, ``[[49.0, 51.0]]``) set to NaN in the spectrum
        before the band reduction.
+   * - ``estimation.freqs``
+     - sub-table ``[estimation.freqs]`` with ``start`` (>= 0), ``stop`` and ``step`` (> 0) in Hz
+     - unset
+     - An explicit frequency grid, ``np.arange(start, stop + step / 2, step)`` (``start = 1.0``,
+       ``stop = 60.0``, ``step = 0.5`` gives the 119 points 1, 1.5, ..., 60 Hz). ``stop`` must lie
+       above ``start`` and a whole number of steps from it, and at most at the Nyquist frequency:
+       half of ``prepare.resample_hz`` when it is set, and half of each record's sampling rate
+       (checked when the record is estimated). It is passed as ``freqs`` to the estimators that
+       have that option: ``dtf``, ``pdc``, ``gpdc``, ``rpdc``, ``ssgc`` and the time-varying
+       ``adtf``, ``tpdc``, ``wdtf``. The other frequency-resolved methods (``mtgc``, ``imcoh``,
+       ``psi``) keep their own frequency axis. With a grid, every band of ``estimation.bands``
+       must lie within ``[start, stop]``, and the sub-tables of the methods that get the grid may
+       not set ``freqs``, ``fmax`` or ``n_freqs``. The last point is clamped to ``stop``, so the
+       grid never ends a rounding error above it. Unset, each estimator uses its default axis.
    * - ``estimation.params.<method>.<key>``
      - any TOML value
      - none
@@ -320,7 +347,8 @@ Every test is corrected over the pairs of its band; the choice of test and surro
 ``[controls]``: control analyses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Run once per recording by its ``controls`` task.
+Run once per recording (or pooled unit of a ``[design]``) by its ``controls`` task; the files it
+writes are described in :doc:`outputs`.
 
 .. list-table::
    :header-rows: 1
@@ -333,8 +361,26 @@ Run once per recording by its ``controls`` task.
    * - ``controls.time_reversal``
      - boolean
      - ``true``
-     - Also compute time-reversed Granger causality (TRGC, with ``estimation.order`` and
-       ``estimation.order_max``) and write it as ``desc-trgc``, without tests.
+     - Also compute the time reversal of the methods in ``controls.time_reversal_methods``,
+       without tests.
+   * - ``controls.time_reversal_methods``
+     - list of ``"gc"`` and ``"ssgc"``, no repeats; not empty with ``time_reversal``
+     - ``["gc"]``
+     - Methods whose time reversal is computed, in this order. For each method ``m`` two results
+       are written: ``desc-<m>rev``, ``m`` fitted on the recording reversed in time (at the
+       recording's order, which is not selected again on the reversed data; its provenance keeps
+       the method name ``m`` and records a ``time_reversed_input`` step), and ``desc-<m>tr``, the
+       time-reversed contrast ``(F_ij - F_ji) - (R_ij - R_ji)`` of the fit ``F`` on the recording
+       and the fit ``R`` on its reversal (antisymmetric, signed; reduced to the bands for
+       ``ssgc``). The contrast of ``gc`` is named ``desc-trgc`` and equals time-reversed Granger
+       causality. Both fits use the method's ``[estimation.<m>]`` options, which may be given
+       for a method listed here even when it is not in ``estimation.methods``; ``F`` is then
+       fitted in the ``controls`` task only and not written. ``R`` is always fitted at the model
+       order of ``F``, also when ``[estimation.<m>]`` sets an order criterion. Only methods that
+       support time reversal are accepted (``dirconn.methods.base.MethodInfo.supports_time_reversal``).
+       With ``ssgc`` (frequency resolved) in the list, ``estimation.reduce`` must be ``"mean"`` or
+       ``"median"``: ``"max"`` and ``"peak_freq"`` would not keep the contrast antisymmetric in its
+       bands, so such a configuration is refused.
    * - ``controls.spectral_range_check``
      - boolean
      - ``true``
@@ -379,6 +425,91 @@ Run once per recording by its ``controls`` task.
      - ``false``
      - Stop at the first failing task instead of recording it and going on. With ``--nprocs`` above
        1 the tasks run in batches of that size and the run stops after the batch with the failure.
+
+``[design]``: paired conditions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``design``
+   Optional section, unset by default (written back as ``design = "null"``). Unset, every
+   recording is analysed on its own. Set, the recordings of a subject are split into two
+   conditions by the value of ``design.condition_entity``; the recordings of one condition are
+   concatenated in file-name order into one unit (no lag window crosses a recording boundary), the
+   two units are cut to the same number of valid samples, and both are fitted at one shared model
+   order. The whole section is part of the analysis hash. For example:
+
+   .. code-block:: toml
+
+      [design]
+      condition_entity = "acq"
+      conditions = ["MedOff", "MedOn"]
+      combine_over = ["task", "run"]
+      combined_task_label = "pooled"
+      shared_order = "max"
+      match_samples = "first"
+      min_valid_seconds = 60
+
+   **Limitations.** Only two conditions and only the ``"first"`` rule for equal sample numbers are
+   supported. The condition entity and the pooled entities are taken from ``task``, ``acq`` and
+   ``run``; ``ses`` is not supported (pairing across sessions is not possible), since the session
+   places the design record.
+
+   **With the other settings.** ``[estimation.<method>]`` may not set ``order`` for a method that
+   has one (a configuration error): both conditions are fitted at the design's shared order.
+   ``estimation.methods`` and ``controls.time_reversal_methods`` may only name methods that
+   support masked samples (a configuration error names the others: ``imcoh``, ``mtgc``, ``psi``,
+   ``te``, ``pcmci``, ``adtf``, ``tpdc`` and ``wdtf``): a pooled series always carries a mask,
+   at the boundaries between its recordings and after its first ``n_keep`` valid samples. Inputs
+   can be selected by subject and session only (see :doc:`usage`). A subject whose recordings
+   cannot be read or planned is skipped and counts as a failed task (exit code 1, with
+   ``crash-design-<plan label>.txt`` in the run directory); with ``execution.fail_fast`` the run
+   stops there, before any task. Recordings without ``condition_entity``, or with a value that is
+   not in ``conditions``, are not analysed.
+
+   :doc:`usage` walks through an example and its limitations; :doc:`outputs` describes the pooled
+   file names, the design record and the reasons a subject is skipped.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 20 35
+
+   * - Field
+     - Type
+     - Default
+     - Meaning
+   * - ``design.condition_entity``
+     - ``"task"``, ``"acq"`` or ``"run"``
+     - ``"acq"``
+     - The BIDS entity whose value names the condition of a recording.
+   * - ``design.conditions``
+     - list of two strings
+     - required
+     - The two condition values, for example ``["MedOff", "MedOn"]``: exactly two, different, each
+       a BIDS label (letters and digits only).
+   * - ``design.combine_over``
+     - list of ``"task"``, ``"acq"``, ``"run"``
+     - ``["task", "run"]``
+     - Entities whose values are pooled into the unit of a condition. No entity twice, and never
+       ``condition_entity`` (recordings of different conditions are never pooled).
+   * - ``design.combined_task_label``
+     - string
+     - ``"pooled"``
+     - The ``task`` label of the pooled units, a BIDS label (letters and digits only).
+   * - ``design.shared_order``
+     - ``"max"``
+     - ``"max"``
+     - The model order used for both conditions: each condition selects its own order on the cut
+       data with the criterion ``estimation.order``, and the larger of the two is used. With an
+       integer ``estimation.order`` nothing is selected: that order is used as is for both.
+   * - ``design.match_samples``
+     - ``"first"``
+     - ``"first"``
+     - How the conditions are cut to the same number of valid samples ``n_keep`` (the smaller of
+       the two): each keeps its first ``n_keep`` valid samples in time and the later ones are
+       marked invalid. The only rule supported.
+   * - ``design.min_valid_seconds``
+     - number > 0
+     - ``60.0``
+     - A subject whose ``n_keep`` is below this many seconds is skipped, with the reason recorded.
 
 The default file
 ----------------
@@ -431,6 +562,13 @@ every key:
    reduce = "mean"                        # band reduction: "mean", "median", "max", "peak_freq"
    exclude_freqs = []                     # [[lo, hi], ...] ranges left out of band reduction
 
+   # An explicit frequency grid, np.arange(start, stop + step / 2, step), for the estimators with a
+   # freqs option (dtf, pdc, gpdc, rpdc, ssgc, adtf, tpdc, wdtf); unset, each keeps its own axis:
+   # [estimation.freqs]
+   # start = 1.0
+   # stop = 60.0                          # whole number of steps from start; <= resample_hz / 2
+   # step = 0.5
+
    # Per-method options go in sub-tables named after the method, for example:
    # [estimation.gc]
    # method = "state_space"
@@ -458,6 +596,7 @@ every key:
 
    [controls]
    time_reversal = true                   # also compute time-reversed controls
+   time_reversal_methods = ["gc"]         # gc and/or ssgc: desc-<m>rev and desc-<m>tr (trgc)
    spectral_range_check = true            # check bands against the usable spectral range
 
    [output]
@@ -466,3 +605,14 @@ every key:
    [execution]
    seed = 20261115
    fail_fast = false                      # stop at the first failing task
+
+   # A paired design, unset by default: per subject, the recordings of each of two conditions are
+   # concatenated into one unit, both cut to the same number of valid samples, fitted at one order:
+   # [design]
+   # condition_entity = "acq"             # entity naming the condition: "task", "acq" or "run"
+   # conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
+   # combine_over = ["task", "run"]       # entities pooled within a condition
+   # combined_task_label = "pooled"       # task label of the pooled units
+   # shared_order = "max"                 # larger of the two selected orders; an integer order is used as is
+   # match_samples = "first"              # keep the first valid samples (only rule)
+   # min_valid_seconds = 60.0             # skip a subject with less after the cut

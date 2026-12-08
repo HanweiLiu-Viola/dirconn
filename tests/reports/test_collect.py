@@ -38,6 +38,22 @@ def test_collect_finds_every_method_and_the_control(pipeline_run: Any) -> None:
         assert unit.figures_dir.name == "figures"
 
 
+def test_time_reversal_outputs_are_listed_apart(pipeline_run_time_reversal: Any) -> None:
+    units = _all_units(pipeline_run_time_reversal.root)
+    assert len(units) == 5
+    for unit in units:
+        assert set(unit.methods) == {"gc"}
+        assert set(unit.time_reversal) == {"gcrev", "ssgcrev", "ssgctr", "trgc"}
+        assert all(out.desc == desc for desc, out in unit.time_reversal.items())
+        assert unit.control is not None and unit.control.desc == "trgc"
+
+
+def test_default_run_lists_gcrev_apart(pipeline_run: Any) -> None:
+    for unit in _all_units(pipeline_run.root):
+        assert set(unit.methods) == {"gc", "pdc", "adtf"}
+        assert set(unit.time_reversal) == {"gcrev", "trgc"}
+
+
 def test_collect_groups_units_by_subject(pipeline_run: Any) -> None:
     sub02 = collect_subject(pipeline_run.root, "02")
     assert [u.label for u in sub02.units] == ["sub-02_ses-01_task-rest", "sub-02_ses-02_task-move"]

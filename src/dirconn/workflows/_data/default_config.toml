@@ -41,6 +41,13 @@ order_max = 30                         # upper bound for criterion-based order s
 reduce = "mean"                        # band reduction: "mean", "median", "max", "peak_freq"
 exclude_freqs = []                     # [[lo, hi], ...] ranges left out of band reduction
 
+# An explicit frequency grid, np.arange(start, stop + step / 2, step), for the estimators with a
+# freqs option (dtf, pdc, gpdc, rpdc, ssgc, adtf, tpdc, wdtf); unset, each keeps its own axis:
+# [estimation.freqs]
+# start = 1.0
+# stop = 60.0                          # whole number of steps from start; <= resample_hz / 2
+# step = 0.5
+
 # Per-method options go in sub-tables named after the method, for example:
 # [estimation.gc]
 # method = "state_space"
@@ -68,6 +75,7 @@ correction = "fdr_bh"                  # "fdr_bh", "bonferroni" or "none"
 
 [controls]
 time_reversal = true                   # also compute time-reversed controls
+time_reversal_methods = ["gc"]         # gc and/or ssgc: desc-<m>rev and desc-<m>tr (trgc)
 spectral_range_check = true            # check bands against the usable spectral range
 
 [output]
@@ -76,3 +84,14 @@ long_table = true                      # write the long-format results table
 [execution]
 seed = 20261115
 fail_fast = false                      # stop at the first failing task
+
+# A paired design, unset by default: per subject, the recordings of each of two conditions are
+# concatenated into one unit, both cut to the same number of valid samples, fitted at one order:
+# [design]
+# condition_entity = "acq"             # entity naming the condition: "task", "acq" or "run"
+# conditions = ["MedOff", "MedOn"]     # exactly two values (BIDS labels)
+# combine_over = ["task", "run"]       # entities pooled within a condition
+# combined_task_label = "pooled"       # task label of the pooled units
+# shared_order = "max"                 # larger of the two selected orders; an integer order is used as is
+# match_samples = "first"              # keep the first valid samples (only rule)
+# min_valid_seconds = 60.0             # skip a subject with less after the cut

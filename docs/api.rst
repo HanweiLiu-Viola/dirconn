@@ -119,6 +119,19 @@ test):
    time_reversal_asymmetry
    TimeReversalAsymmetry
 
+The time-reversed contrast of a method that declares ``MethodInfo.supports_time_reversal``
+(``gc`` and ``ssgc``), from its result on the data and on the data reversed with
+``reverse_time``, and the ``desc`` names the pipeline gives both layers:
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   methods.time_reversal.reverse_time
+   methods.time_reversal.time_reversed_contrast
+   methods.time_reversal.contrast_desc
+   methods.time_reversal.reversed_desc
+
 Statistics
 ----------
 

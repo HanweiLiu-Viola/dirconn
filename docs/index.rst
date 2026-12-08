@@ -95,3 +95,4 @@ followed by tables generated from the saved results. :doc:`timevarying` and
    decisions/0004-report-spec
    decisions/0005-heatmap-rules
    decisions/0006-segments
+   decisions/0007-design-and-time-reversal

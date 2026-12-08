@@ -58,7 +58,9 @@ def _test(band):
     )
 
 
-def _write(tmp_path, tests, bands, long_table=True, conn=None, node_kinds=KINDS, sfreq=250.0):
+def _write(
+    tmp_path, tests, bands, long_table=True, conn=None, node_kinds=KINDS, sfreq=250.0, **extra
+):
     bids = tmp_path / "bids"
     src = bids / "derivatives" / "dirconn-roi" / "sub-02" / "x.tsv"
     return write_result(
@@ -75,6 +77,7 @@ def _write(tmp_path, tests, bands, long_table=True, conn=None, node_kinds=KINDS,
         long_table=long_table,
         node_kinds=node_kinds,
         sfreq=sfreq,
+        **extra,
     )
 
 
@@ -180,6 +183,34 @@ def test_node_kinds_must_match_the_node_labels(tmp_path):
         _write(tmp_path, [], {}, node_kinds=["cortical"])
 
 
+def test_write_result_records_node_regions_and_hemispheres(tmp_path):
+    res = _write(
+        tmp_path,
+        [],
+        {},
+        node_regions=["M1", "M1", None],
+        node_hemispheres=["lh", "rh", None],
+    )
+    side = json.loads(res.json.read_text(encoding="utf-8"))
+    assert side["NodeRegions"] == ["M1", "M1", None]
+    assert side["NodeHemispheres"] == ["lh", "rh", None]
+    with pytest.raises(ValueError, match="node_regions"):
+        _write(tmp_path, [], {}, node_regions=["M1", "M1"])
+    with pytest.raises(ValueError, match="node_hemispheres"):
+        _write(tmp_path, [], {}, node_hemispheres=["lh", "rh"])
+    side = json.loads(_write(tmp_path, [], {}).json.read_text(encoding="utf-8"))
+    assert "NodeRegions" not in side
+    assert "NodeHemispheres" not in side
+
+
+def test_write_result_writes_design_verbatim(tmp_path):
+    design = {"Plan": "x", "NKeep": 5}
+    side = json.loads(_write(tmp_path, [], {}, design=design).json.read_text(encoding="utf-8"))
+    assert side["Design"] == design
+    side = json.loads(_write(tmp_path, [], {}).json.read_text(encoding="utf-8"))
+    assert "Design" not in side
+
+
 def _time_resolved(seed):
     rng = np.random.default_rng(seed)
     prov = Provenance(method="adtf", parameters={})
@@ -260,6 +291,33 @@ def test_antisymmetric_values_keep_their_sign(tmp_path):
     meta = json.loads(res.json.read_text(encoding="utf-8"))
     assert meta["Signed"] is True
     assert meta["Antisymmetric"] is True
+
+
+@pytest.mark.parametrize("method", ["psi", "trgc"])
+def test_antisymmetric_description_speaks_of_net_flow(tmp_path, method):
+    conn = _signed(method)
+    meta = json.loads(
+        _write(tmp_path, [], {"broadband": conn}, conn=conn).json.read_text(encoding="utf-8")
+    )
+    assert meta["Description"] == (
+        f"{method} connectivity; values[i, j] is the net flow from NodeLabels[i] to "
+        "NodeLabels[j] (values[j, i] = -values[i, j])."
+    )
+    plain = json.loads(_write(tmp_path / "gc", [], {"theta": _band(1)}).json.read_text("utf-8"))
+    assert "is the influence of NodeLabels[i] on NodeLabels[j]" in plain["Description"]
+
+
+def test_undirected_antisymmetric_description_is_not_a_flow(tmp_path):
+    conn = _signed("imcoh")
+    meta = json.loads(
+        _write(tmp_path, [], {"broadband": conn}, conn=conn).json.read_text(encoding="utf-8")
+    )
+    assert meta["Directed"] is False
+    assert meta["Antisymmetric"] is True
+    assert meta["Description"] == (
+        "imcoh connectivity; values[i, j] is signed and values[j, i] = -values[i, j]; "
+        "the sign does not give a direction."
+    )
 
 
 def test_signed_but_not_antisymmetric_method(tmp_path):

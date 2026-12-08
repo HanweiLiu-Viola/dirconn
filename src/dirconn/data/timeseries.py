@@ -172,6 +172,54 @@ class TimeSeries:
             valid = np.asarray(self.valid)
         return _number_runs(valid, valid)
 
+    def with_valid(self, valid: np.ndarray) -> TimeSeries:
+        """Return a copy in which more samples are invalid, with the segments renumbered.
+
+        Parameters
+        ----------
+        valid : ndarray of bool, shape (n_trials, n_times)
+            The new ``valid`` mask. It may only mark samples invalid: every sample that is
+            ``True`` here must already be valid.
+
+        Returns
+        -------
+        TimeSeries
+            The same data, ``predict``, channels and ``tmin`` with this ``valid`` mask (``None``
+            when it is all ``True``). Without :attr:`segments` the result has none either;
+            otherwise a segment cut by newly invalid samples splits into several, and the
+            segments are numbered again from 0 in order of trial, then time. The history gains
+            ``{"step": "with_valid", "n_invalidated": ...}``, the number of samples made invalid.
+
+        Raises
+        ------
+        TypeError
+            If ``valid`` is not boolean.
+        ValueError
+            If ``valid`` has the wrong shape or marks an invalid sample valid.
+        """
+        shape = (self.n_trials, self.n_times)
+        new = np.asarray(valid)
+        if new.dtype != bool:
+            raise TypeError(f"valid must be a boolean array, got dtype {new.dtype}.")
+        if new.shape != shape:
+            raise ValueError(
+                f"valid must have shape (n_trials, n_times) = {shape}, got {new.shape}."
+            )
+        old = np.ones(shape, dtype=bool) if self.valid is None else np.asarray(self.valid)
+        if (new & ~old).any():
+            raise ValueError(
+                "with_valid can only mark samples invalid: the new valid mask is True where "
+                "the series is already invalid."
+            )
+        segments = None if self.segments is None else _number_runs(new, self.segments)
+        step = {"step": "with_valid", "n_invalidated": int((old & ~new).sum())}
+        return replace(
+            self,
+            valid=None if new.all() else new,
+            segments=segments,
+            history=(*self.history, step),
+        )
+
     @classmethod
     def concatenate(
         cls,

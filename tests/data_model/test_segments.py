@@ -138,3 +138,84 @@ def test_methods_without_mask_support_refuse_multi_segment_data(rng):
     c = TimeSeries.concatenate([_part(rng, 400), _part(rng, 400)])
     with pytest.raises(ValueError, match="mask"):
         ImCoh().fit(c)  # supports_mask=False (methods/coherency.py)
+
+
+def test_with_valid_splits_a_segment_and_renumbers(rng):
+    c = TimeSeries.concatenate([_part(rng, 60), _part(rng, 40)])
+    v = c.effective_segments() >= 0
+    v[0, 10:20] = False
+    out = c.with_valid(v)
+    assert (out.segments[0, :10] == 0).all()
+    assert (out.segments[0, 10:20] == -1).all()
+    assert (out.segments[0, 20:60] == 1).all()
+    assert (out.segments[0, 60:] == 2).all()
+    assert np.array_equal(out.data, c.data)
+    assert out.history[-1] == {"step": "with_valid", "n_invalidated": 10}
+
+
+def test_with_valid_cannot_mark_samples_valid(rng):
+    v = np.ones(10, bool)
+    v[3:5] = False
+    ts = _part(rng, 10, valid=v)
+    with pytest.raises(ValueError, match="only mark"):
+        ts.with_valid(np.ones((1, 10), bool))
+
+
+def test_with_valid_without_segments_keeps_none(rng):
+    v = np.ones((1, 10), bool)
+    v[0, 2] = False
+    out = _part(rng, 10).with_valid(v)
+    assert out.segments is None
+    assert not out.valid[0, 2]
+    assert out.has_mask
+
+
+def test_with_valid_all_true_stores_no_mask(rng):
+    assert _part(rng, 10).with_valid(np.ones((1, 10), bool)).valid is None
+
+
+def test_with_valid_keeps_invalid_samples_and_counts_only_new_ones(rng):
+    v = np.ones(20, bool)
+    v[3:5] = False
+    ts = _part(rng, 20, valid=v)
+    new = np.array(ts.valid, copy=True)
+    new[0, 10:13] = False
+    out = ts.with_valid(new)
+    assert not out.valid[0, 3:5].any()
+    assert not out.valid[0, 10:13].any()
+    assert int(out.valid.sum()) == 15
+    assert out.history[-1] == {"step": "with_valid", "n_invalidated": 3}
+
+
+def test_with_valid_on_epochs_renumbers_and_keeps_the_rest():
+    segments = np.array([[0, 0, 0, 0, 0, 1, 1, 1, 1, 1], [2] * 10])
+    predict = np.ones((2, 10), bool)
+    predict[0, :2] = False
+    predict[1, 7] = False
+    channels = (ChannelMeta("a", node_kind="cortical"), ChannelMeta("b", node_kind="direct"))
+    data = np.random.default_rng(1).standard_normal((2, 2, 10))
+    ts = TimeSeries(data, 100.0, channels, "epoched", tmin=-0.5, predict=predict, segments=segments)
+    new = np.ones((2, 10), bool)
+    new[0, 2] = False
+    new[1, 4:6] = False
+    out = ts.with_valid(new)
+    assert out.segments.tolist() == [
+        [0, 0, -1, 1, 1, 2, 2, 2, 2, 2],
+        [3, 3, 3, 3, -1, -1, 4, 4, 4, 4],
+    ]
+    assert np.array_equal(out.predict, predict)
+    assert out.tmin == -0.5
+    assert out.channels == channels
+    assert out.segmentation == "epoched"
+    assert np.array_equal(out.data, data)
+    assert out.history[-1] == {"step": "with_valid", "n_invalidated": 3}
+
+
+def test_with_valid_refuses_a_mask_that_is_not_boolean_or_has_the_wrong_shape(rng):
+    ts = _part(rng, 10)
+    with pytest.raises(TypeError, match="boolean"):
+        ts.with_valid(np.ones((1, 10), int))
+    with pytest.raises(ValueError, match="shape"):
+        ts.with_valid(np.ones((1, 9), bool))
+    with pytest.raises(ValueError, match="shape"):
+        ts.with_valid(np.ones(10, bool))

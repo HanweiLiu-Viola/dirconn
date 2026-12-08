@@ -180,6 +180,22 @@ def test_tests_and_controls_are_stated() -> None:
     assert "Theiler_1992" not in bp2.references
 
 
+def test_trgc_is_stated_only_when_gc_is_time_reversed() -> None:
+    sentence = "Time-reversed Granger causality was computed"
+    assert sentence in _text(make_boilerplate(CONFIG, [_facts()], version="1"))
+    controls = {**CONFIG["controls"], "time_reversal_methods": ["ssgc"]}
+    bp = make_boilerplate({**CONFIG, "controls": controls}, [_facts()], version="1")
+    assert sentence not in _text(bp)
+    # the contrast of every time-reversed method is described, with the contrast's citations
+    assert "A time-reversed contrast" in _text(bp)
+    assert "State-space Granger causality (ssgc)" in _text(bp)
+    assert "Haufe_2013" in bp.references
+    off = {**CONFIG["controls"], "time_reversal": False}
+    bp_off = make_boilerplate({**CONFIG, "controls": off}, [_facts()], version="1")
+    assert "time-reversed" not in _text(bp_off).lower()
+    assert "Haufe_2013" not in bp_off.references
+
+
 def test_render_formats() -> None:
     bp = make_boilerplate(
         CONFIG, [_facts("gc"), _facts("psi"), _facts("adtf"), _facts("tpdc")], version="1.2.3"
