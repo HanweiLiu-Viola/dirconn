@@ -267,10 +267,15 @@ def _default_bands() -> dict[str, tuple[float, float]]:
 _FREQUENCY_KEYS = frozenset({"freqs", "fmax", "n_freqs"})
 
 
+def _has_field(method: str, name: str) -> bool:
+    """Whether the estimator class of ``method`` has a field ``name``."""
+    cls = REGISTRY[method]
+    return dataclasses.is_dataclass(cls) and any(f.name == name for f in dataclasses.fields(cls))
+
+
 def _takes_freqs(method: str) -> bool:
     """Whether the estimator class of ``method`` has a ``freqs`` field (and so gets the grid)."""
-    cls = REGISTRY[method]
-    return dataclasses.is_dataclass(cls) and any(f.name == "freqs" for f in dataclasses.fields(cls))
+    return _has_field(method, "freqs")
 
 
 class FreqGrid(_Section):
@@ -631,7 +636,8 @@ class PipelineConfig(_Section):
         The sections; see their classes.
     design : DesignConfig or None
         The optional paired design (``[design]``); ``None`` analyses every recording on its
-        own.
+        own. With a design, ``[estimation.<m>]`` may not set ``order`` for an estimator with an
+        ``order`` field: both conditions are fitted at the design's shared order.
     """
 
     schema_version: int = _SCHEMA_VERSION
@@ -673,6 +679,19 @@ class PipelineConfig(_Section):
                     f"time-reversed contrast of {banded} antisymmetric in its bands; use one of "
                     f"{list(_ANTISYMMETRIC_REDUCE)}, or remove {banded} from "
                     "controls.time_reversal_methods."
+                )
+        if self.design is not None:
+            ordered = [
+                m
+                for m, kwargs in self.estimation.params.items()
+                if "order" in kwargs and _has_field(m, "order")
+            ]
+            if ordered:
+                tables = ", ".join(f"[estimation.{m}] order" for m in ordered)
+                raise ValueError(
+                    f"{tables}: with [design] both conditions are fitted at the design's shared "
+                    "order (selected by estimation.order, or estimation.order itself when fixed); "
+                    f"remove {tables}."
                 )
         fs = self.prepare.resample_hz
         if fs is not None:

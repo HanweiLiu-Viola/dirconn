@@ -552,6 +552,27 @@ def test_design_validation(bad):
         PipelineConfig.model_validate({"design": bad})
 
 
+@pytest.mark.parametrize("method", ["gc", "ssgc"])
+def test_design_refuses_a_per_method_order(method):
+    # with [design] both conditions are fitted at the design's shared order (Ruling 19); ssgc
+    # is only time-reversed here, gc both estimated and time-reversed
+    data = {
+        "estimation": {"methods": ["gc"], "params": {method: {"order": 5}}},
+        "controls": {"time_reversal_methods": ["gc", "ssgc"]},
+    }
+    PipelineConfig.model_validate(data)  # without a design a per-method order is allowed
+    with pytest.raises(pydantic.ValidationError, match=rf"\[estimation\.{method}\] order"):
+        PipelineConfig.model_validate({**data, "design": {"conditions": ["MedOff", "MedOn"]}})
+    # other parameters of the method stay allowed with a design
+    PipelineConfig.model_validate(
+        {
+            "estimation": {"methods": ["gc"], "params": {method: {"ridge": 0.0}}},
+            "controls": {"time_reversal_methods": ["gc", "ssgc"]},
+            "design": {"conditions": ["MedOff", "MedOn"]},
+        }
+    )
+
+
 def test_design_overrides_change_a_design_that_is_set():
     cfg = PipelineConfig(design=DesignConfig(conditions=("MedOff", "MedOn")))
     changed = apply_overrides(cfg, ["design.conditions=Off,On", "design.min_valid_seconds=30"])
