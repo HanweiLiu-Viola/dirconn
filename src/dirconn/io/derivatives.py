@@ -405,15 +405,22 @@ def write_result(
 
     prov = conn.provenance
     signed, antisymmetric = _value_flags(conn)
-    orientation = (
-        "values[i, j] is the net flow from NodeLabels[i] to NodeLabels[j] "
-        "(values[j, i] = -values[i, j])"
-        if antisymmetric
-        else "values[i, j] is the influence of NodeLabels[i] on NodeLabels[j]"
-    )
+    directed = _is_directed(conn)
+    if antisymmetric and directed:
+        orientation = (
+            "values[i, j] is the net flow from NodeLabels[i] to NodeLabels[j] "
+            "(values[j, i] = -values[i, j])"
+        )
+    elif antisymmetric:
+        orientation = (
+            "values[i, j] is signed and values[j, i] = -values[i, j]; "
+            "the sign does not give a direction"
+        )
+    else:
+        orientation = "values[i, j] is the influence of NodeLabels[i] on NodeLabels[j]"
     meta: dict[str, Any] = {
         "Measure": prov.method,
-        "Directed": _is_directed(conn),
+        "Directed": directed,
         "Estimator": desc,
         "Parameters": prov.parameters,
         "NodeLabels": list(conn.source),

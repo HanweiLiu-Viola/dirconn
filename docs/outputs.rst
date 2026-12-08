@@ -117,8 +117,9 @@ Each method gives three files per recording.
           ``prepare.resample_hz``).
       * - ``Description``
         - The orientation of the matrix, in words: ``values[i, j]`` is the influence of node
-          ``i`` on node ``j``, or, for an antisymmetric result (``Antisymmetric``), the net flow
-          from node ``i`` to node ``j``.
+          ``i`` on node ``j``; for a directed antisymmetric result (``Antisymmetric``), the net
+          flow from node ``i`` to node ``j``; for an undirected antisymmetric one (``imcoh``), a
+          signed value whose sign does not give a direction.
       * - ``Sources``
         - Input files, relative to ``BIDS_DIR`` (absolute when outside it); for a pooled unit,
           those of every recording it concatenates.

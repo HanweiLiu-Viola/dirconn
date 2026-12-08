@@ -307,6 +307,19 @@ def test_antisymmetric_description_speaks_of_net_flow(tmp_path, method):
     assert "is the influence of NodeLabels[i] on NodeLabels[j]" in plain["Description"]
 
 
+def test_undirected_antisymmetric_description_is_not_a_flow(tmp_path):
+    conn = _signed("imcoh")
+    meta = json.loads(
+        _write(tmp_path, [], {"broadband": conn}, conn=conn).json.read_text(encoding="utf-8")
+    )
+    assert meta["Directed"] is False
+    assert meta["Antisymmetric"] is True
+    assert meta["Description"] == (
+        "imcoh connectivity; values[i, j] is signed and values[j, i] = -values[i, j]; "
+        "the sign does not give a direction."
+    )
+
+
 def test_signed_but_not_antisymmetric_method(tmp_path):
     v = np.array([[0.0, -0.6, 0.2], [0.4, 0.0, -0.1], [0.3, 0.5, 0.0]])
     conn = Connectivity.from_array(
