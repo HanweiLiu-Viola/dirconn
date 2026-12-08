@@ -269,8 +269,9 @@ conditions, and a change of a subject's design record redoes every pooled unit o
 session (see :doc:`outputs`).
 
 The first run writes the configuration to ``OUTPUT_DIR/dirconn/dirconn.toml``. A later run is refused
-(exit code 2, nothing written) when its ``analysis`` sections or its ``input`` section differ from that
-file: results of different analyses never share a dataset. Use a new output directory, or run again
+(exit code 2, nothing written) when its ``prepare``, ``estimation``, ``statistics``, ``controls``,
+``design`` or ``input`` section (``input.exclude`` included) differs from that file, and the message
+names the parts that differ: results of different analyses never share a dataset. Use a new output directory, or run again
 with the stored file (``--config OUTPUT_DIR/dirconn/dirconn.toml``). The ``output`` and ``execution``
 sections may change between runs; each run records its own effective configuration in its run
 directory. They are not part of the task keys, so changing ``execution.seed`` or

@@ -375,7 +375,7 @@ def test_without_design_the_units_stay_single_recordings(dataset: Path, tmp_path
 
 def test_design_change_is_a_config_mismatch(design_run: Run, tmp_path: Path) -> None:
     copy = copy_run(design_run, tmp_path)
-    with pytest.raises(ConfigMismatchError, match="analysis"):
+    with pytest.raises(ConfigMismatchError, match="design"):
         run(copy.bids, copy.out, design_config(min_valid_seconds=30))
 
 

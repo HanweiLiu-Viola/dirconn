@@ -183,10 +183,10 @@ def check_existing_config(root: Path, cfg: PipelineConfig) -> None:
     Raises
     ------
     ConfigMismatchError
-        If ``root/dirconn.toml`` exists and differs from ``cfg`` in its ``analysis_hash`` (the
-        ``prepare``, ``estimation``, ``statistics`` and ``controls`` sections) or in its
-        ``input`` section, or is not a valid configuration. Differences in ``output`` or
-        ``execution`` are allowed.
+        If ``root/dirconn.toml`` is not a valid configuration, or differs from ``cfg`` in any
+        section that enters ``analysis_hash`` (``prepare``, ``estimation``, ``statistics``,
+        ``controls``, ``design``, ``input.exclude``) or in the rest of ``input``; the message
+        names each part that differs. Differences in ``output`` or ``execution`` are allowed.
     """
     path = Path(root) / CONFIG_FILE
     if not path.is_file():
@@ -199,16 +199,22 @@ def check_existing_config(root: Path, cfg: PipelineConfig) -> None:
             "cannot be checked against the results there. Repair the file or use a new output "
             "directory."
         ) from exc
-    differ = []
-    if analysis_hash(stored) != analysis_hash(cfg):
-        differ.append("analysis (prepare, estimation, statistics, controls)")
-    if stored.input != cfg.input:
+    old, new = stored.model_dump(mode="json"), cfg.model_dump(mode="json")
+    differ = [
+        name
+        for name in ("prepare", "estimation", "statistics", "controls", "design")
+        if old[name] != new[name]
+    ]
+    old_input, new_input = dict(old["input"]), dict(new["input"])
+    if old_input.pop("exclude") != new_input.pop("exclude"):
+        differ.append("input.exclude")
+    if old_input != new_input:
         differ.append("input")
     if differ:
         raise ConfigMismatchError(
-            f"{path} was written by a run with a different {' and '.join(differ)} "
-            "configuration. Use a new output directory, or run again with the configuration "
-            f"stored in {path}."
+            f"{path} was written by a run with a different configuration of "
+            f"{', '.join(differ)}. Use a new output directory, or run again with the "
+            f"configuration stored in {path}."
         )
 
 

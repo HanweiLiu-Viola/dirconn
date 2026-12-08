@@ -22,10 +22,15 @@ from dirconn.methods.time_reversal import time_reversed_contrast, trgc
 from dirconn.workflows import participant
 from dirconn.workflows.config import (
     ControlsConfig,
+    DesignConfig,
     EstimationConfig,
+    ExcludeEntry,
+    InputConfig,
     PipelineConfig,
+    StatisticsConfig,
     analysis_hash,
     config_hash,
+    dump_config,
     load_config,
 )
 from dirconn.workflows.executor import task_key
@@ -37,6 +42,7 @@ from dirconn.workflows.participant import (
     ParticipantSummary,
     UnitTask,
     _prepared,
+    check_existing_config,
     diagnostics_path,
     events_tsv_for,
     plan_tasks,
@@ -263,10 +269,40 @@ def test_rerun_with_different_analysis_is_refused(first_run: Run) -> None:
     )
     before = (first_run.root / "dirconn.toml").read_text(encoding="utf-8")
     runs_before = sorted((first_run.root / "logs").iterdir())
-    with pytest.raises(ConfigMismatchError, match="analysis"):
+    with pytest.raises(ConfigMismatchError, match="statistics"):
         _run(first_run.bids, first_run.out, other)
     assert (first_run.root / "dirconn.toml").read_text(encoding="utf-8") == before
     assert sorted((first_run.root / "logs").iterdir()) == runs_before
+
+
+def test_config_mismatch_names_the_parts_that_differ(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    design = DesignConfig(conditions=("MedOff", "MedOn"))
+    exclude = (ExcludeEntry(sub="01", task="rest", reason="noisy"),)
+    stored = PipelineConfig(design=design)
+    dump_config(stored, root / "dirconn.toml")
+
+    def message(cfg: PipelineConfig) -> str:
+        with pytest.raises(ConfigMismatchError) as exc:
+            check_existing_config(root, cfg)
+        text = str(exc.value).removeprefix(str(root / "dirconn.toml"))
+        return text.split(". Use")[0]
+
+    other_design = message(
+        PipelineConfig(design=design.model_copy(update={"conditions": ("A", "B")}))
+    )
+    assert "design" in other_design
+    assert all(name not in other_design for name in ("statistics", "estimation", "input"))
+    no_design = message(PipelineConfig())
+    assert "design" in no_design
+    statistics = message(
+        PipelineConfig(design=design, statistics=StatisticsConfig(n_surrogates=11))
+    )
+    assert "statistics" in statistics and "design" not in statistics
+    excluded = message(PipelineConfig(design=design, input=InputConfig(exclude=exclude)))
+    assert "input.exclude" in excluded and "design" not in excluded
+    check_existing_config(root, PipelineConfig(design=design))  # the same: no error
 
 
 def test_rerun_with_different_input_is_refused(first_run: Run) -> None:
