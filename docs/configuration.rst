@@ -449,6 +449,13 @@ Run once per recording by its ``controls`` task.
    ``run``; ``ses`` is not supported (pairing across sessions is not possible), since the session
    places the design record.
 
+   **With the other settings.** ``[estimation.<method>]`` may not set ``order`` for a method that
+   has one (a configuration error): both conditions are fitted at the design's shared order. Inputs
+   can be selected by subject and session only (see :doc:`usage`). A subject whose recordings
+   cannot be read or planned is skipped and counts as a failed task (exit code 1, with
+   ``crash-design-<plan label>.txt`` in the run directory); with ``execution.fail_fast`` the run
+   stops there, before any task.
+
 .. list-table::
    :header-rows: 1
    :widths: 25 20 20 35

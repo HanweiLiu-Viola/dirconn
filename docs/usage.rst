@@ -94,6 +94,11 @@ session passes no ``--session-id`` filter. Several data files for one recording 
 error. Recordings are processed in the order (subject, session, task, acquisition, run). The
 ``acq`` entity has no command-line option; select it with the filter file.
 
+With a ``[design]`` section (see :doc:`configuration`) only subjects and sessions can be selected:
+``--task-id``, ``--run-id`` and the ``task``, ``acquisition`` and ``run`` keys of the filter file stop
+the command with exit code 2 before anything is written, because they would change which recordings
+are pooled into the same output files.
+
 Configuration
 -------------
 
@@ -224,12 +229,15 @@ Code   Meaning
 =====  =================================================================================================
 0      Every task succeeded or was already done.
 1      At least one task failed. The outputs of the other tasks are kept; each failure leaves a
-       ``crash-<key>.txt`` file in the run directory, and its label is logged. Also 1 when a report
+       ``crash-<key>.txt`` file in the run directory, and its label is logged. With ``[design]``, a
+       subject whose recordings could not be planned (for example an unreadable file) counts as a
+       failed task and leaves ``crash-design-<plan label>.txt``. Also 1 when a report
        could not be written (``crash-report-<subject>.txt`` in the run directory, or in
        ``logs/reports-<time>-<pid>/`` with ``--reports-only``); the results are kept.
 2      The run did not start: invalid arguments, configuration or ``--set`` override; ``BIDS_DIR``
        missing; an output location inside ``BIDS_DIR``; no matching recordings, an ambiguous layout or
-       an invalid filter file; an output dataset written with a different configuration, or whose
+       an invalid filter file; a task, acquisition or run filter with ``[design]``; an output dataset
+       written with a different configuration, or whose
        stored ``dirconn.toml`` is not a valid configuration; the ``app`` extra missing; the group level;
        with ``--reports-only`` or ``--boilerplate-only``, an output dataset or subject that does not
        exist, or both options together; ``bids-validator`` failing to start. Or the run stopped on a file system
