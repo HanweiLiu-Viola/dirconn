@@ -18,7 +18,8 @@ from dirconn import SSGC, ChannelMeta, Connectivity, TimeSeries, write_roi_bids
 from dirconn.data.exceptions import DirconnWarning
 from dirconn.io.annotations import AnnotationSelection
 from dirconn.io.readers import read_unit
-from dirconn.methods.time_reversal import reverse_time
+from dirconn.methods.mvar import select_order
+from dirconn.methods.time_reversal import reverse_time, time_reversed_contrast
 from dirconn.workflows.config import PipelineConfig, analysis_hash, load_config
 from dirconn.workflows.design import keep_first_valid
 from dirconn.workflows.inputs import InputUnit, discover
@@ -75,12 +76,23 @@ test = "none"
 """
 
 
-def design_config(min_valid_seconds: float = 20) -> str:
-    return BASE_CONFIG + (
+def design_config(
+    min_valid_seconds: float = 20,
+    combine_over: tuple[str, ...] = ("task", "run"),
+    *,
+    time_reversal: bool = True,
+    fail_fast: bool = False,
+) -> str:
+    base = BASE_CONFIG
+    if not time_reversal:
+        base = base.replace("time_reversal = true", "time_reversal = false")
+    if fail_fast:
+        base += "\n[execution]\nfail_fast = true\n"
+    return base + (
         "\n[design]\n"
         'condition_entity = "acq"\n'
         'conditions = ["MedOff", "MedOn"]\n'
-        'combine_over = ["task", "run"]\n'
+        f"combine_over = {json.dumps(list(combine_over))}\n"
         'combined_task_label = "pooled"\n'
         'shared_order = "max"\n'
         'match_samples = "first"\n'
@@ -276,17 +288,24 @@ def test_pooled_ssgc_equals_the_hand_pipeline(design_run: Run) -> None:
     (plan,) = load(root / "sub-01" / "sub-01_design.json")["Plans"]
     order, n_keep = plan["SharedOrder"], plan["NKeep"]
     est = SSGC(order=order, freqs=FREQS, check_order_stability=False)
+    series = {acq: _hand_series(design_run, acq, n_keep) for acq in (OFF, ON)}
+    # the orders: BIC on each hand-cut condition, the shared order their maximum
+    orders = {acq: select_order(ts, 8, criterion="bic").order for acq, ts in series.items()}
+    assert [c["Order"] for c in plan["Conditions"]] == [orders[OFF], orders[ON]]
+    assert max(orders.values()) == order
     for acq in (OFF, ON):
-        series = _hand_series(design_run, acq, n_keep)
         prefix = root / "sub-01" / "eeg" / f"sub-01_task-pooled_acq-{acq}"
-        forward = est.fit(series)
+        forward = est.fit(series[acq])
         stored = Connectivity.from_netcdf(Path(f"{prefix}_desc-ssgc_conn.nc"))
         np.testing.assert_array_equal(np.asarray(stored.values), np.asarray(forward.values))
         np.testing.assert_array_equal(np.asarray(stored.freqs), np.asarray(forward.freqs))
         np.testing.assert_array_equal(np.asarray(stored.freqs), FREQS)
-        backward = est.fit(reverse_time(series))
+        backward = est.fit(reverse_time(series[acq]))
         stored_rev = Connectivity.from_netcdf(Path(f"{prefix}_desc-ssgcrev_conn.nc"))
         np.testing.assert_array_equal(np.asarray(stored_rev.values), np.asarray(backward.values))
+        contrast = time_reversed_contrast(forward, backward)
+        stored_tr = Connectivity.from_netcdf(Path(f"{prefix}_desc-ssgctr_conn.nc"))
+        np.testing.assert_array_equal(np.asarray(stored_tr.values), np.asarray(contrast.values))
 
 
 def test_rerun_skips_everything_and_keeps_the_record_bytes(design_run: Run, tmp_path: Path) -> None:
@@ -358,3 +377,176 @@ def test_design_change_is_a_config_mismatch(design_run: Run, tmp_path: Path) -> 
     copy = copy_run(design_run, tmp_path)
     with pytest.raises(ConfigMismatchError, match="analysis"):
         run(copy.bids, copy.out, design_config(min_valid_seconds=30))
+
+
+# --- two plans in one record: tasks are not pooled (combine_over = ["run"]) -----------------
+
+RUN_ONLY = ("run",)
+HOLD, REST = "sub-01_task-hold_datatype-eeg", "sub-01_task-rest_datatype-eeg"
+
+
+@pytest.fixture(scope="module")
+def two_plan_dataset(dataset: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The dataset plus sub-01 task-hold MedOn: sub-01 has a hold and a rest plan (read-only)."""
+    bids = tmp_path_factory.mktemp("two_plan_bids") / "bids"
+    shutil.copytree(dataset, bids)
+    write_recording(bids, "01", "hold", ON, 30, 6)
+    return bids
+
+
+@pytest.fixture(scope="module")
+def two_plan_run(two_plan_dataset: Path, tmp_path_factory: pytest.TempPathFactory) -> Run:
+    """One run with ``combine_over = ["run"]`` (read-only; copy before changing it)."""
+    base = tmp_path_factory.mktemp("two_plan_run")
+    bids = base / "bids"
+    shutil.copytree(two_plan_dataset, bids)
+    return run(bids, base / "out", design_config(combine_over=RUN_ONLY))
+
+
+def _task_of(path: Path) -> str:
+    return path.name.split("_task-")[1].split("_")[0]
+
+
+def test_two_plans_of_one_record_point_at_their_own_plan(two_plan_run: Run) -> None:
+    root = two_plan_run.root
+    assert two_plan_run.summary.failed == 0, two_plan_run.summary.failures
+    record_path = root / "sub-01" / "sub-01_design.json"
+    plans = {p["Label"]: p for p in load(record_path)["Plans"]}
+    assert list(plans) == [HOLD, REST]  # sorted by label
+    assert plans[HOLD]["NKeep"] == 30 * SF
+    assert plans[REST]["NKeep"] == 40 * SF  # MedOff rest 40 s, MedOn rest 50 s
+    sha = hashlib.sha256(record_path.read_bytes()).hexdigest()
+    found = sidecars(root, "01")
+    assert len(found) == 2 * 2 * len(DESCS)
+    for path in found:
+        design = load(path)["Design"]
+        plan = plans[f"sub-01_task-{_task_of(path)}_datatype-eeg"]
+        assert design["Plan"] == plan["Label"], path.name
+        assert design["NKeep"] == plan["NKeep"], path.name
+        assert design["SharedOrder"] == plan["SharedOrder"], path.name
+        assert design["File"] == "sub-01/sub-01_design.json"
+        assert design["Sha256"] == sha
+
+
+def _rerun_after(source: Run, target: Path, change: Any, toml: str) -> tuple[Run, dict[str, Any]]:
+    copy = copy_run(source, target)
+    before = {p.name: load(p) for p in sidecars(copy.root, "01")}
+    change(copy.bids)
+    return run(copy.bids, copy.out, toml), before
+
+
+def test_a_record_change_reruns_every_unit_of_the_record(two_plan_run: Run, tmp_path: Path) -> None:
+    # Ruling 16: only the hold plan changes, but the record (and so Design.Sha256) of the rest
+    # units changes too; skipping them would leave a stale Sha256 in their sidecars
+    again, before = _rerun_after(
+        two_plan_run,
+        tmp_path,
+        lambda bids: write_recording(bids, "01", "hold", OFF, 30, 77),
+        design_config(combine_over=RUN_ONLY),
+    )
+    assert again.summary.failed == 0, again.summary.failures
+    assert again.summary.skipped == 0
+    assert again.summary.done == 8  # four pooled units: controls and ssgc
+    record = again.root / "sub-01" / "sub-01_design.json"
+    sha = hashlib.sha256(record.read_bytes()).hexdigest()
+    after = {p.name: load(p) for p in sidecars(again.root, "01")}
+    assert set(after) == set(before)
+    for name, meta in after.items():
+        assert meta["Design"]["Sha256"] == sha, name
+        assert meta["Design"]["Sha256"] != before[name]["Design"]["Sha256"], name
+        if "task-rest" in name:  # the rest units themselves did not change
+            assert meta["TaskKey"] == before[name]["TaskKey"], name
+
+
+def test_a_record_change_reruns_the_controls_marked_by_the_diagnostics(
+    two_plan_dataset: Path, tmp_path: Path
+) -> None:
+    # without time reversal the diagnostics file marks the controls task as done; it records
+    # the Design block as well
+    toml = design_config(combine_over=RUN_ONLY, time_reversal=False)
+    bids = tmp_path / "bids"
+    shutil.copytree(two_plan_dataset, bids)
+    first = run(bids, tmp_path / "out", toml)
+    assert first.summary.failed == 0, first.summary.failures
+    figures = first.root / "sub-01" / "eeg" / "figures"
+    rest = figures / "sub-01_task-rest_acq-MedOff_diagnostics.json"
+    sidecar = first.root / "sub-01" / "eeg" / "sub-01_task-rest_acq-MedOff_desc-ssgc_conn.json"
+    assert load(rest)["design"] == load(sidecar)["Design"]
+
+    write_recording(bids, "01", "hold", OFF, 30, 77)
+    again = run(bids, tmp_path / "out", toml)
+    assert again.summary.failed == 0, again.summary.failures
+    assert (again.summary.done, again.summary.skipped) == (8, 0)
+    sha = hashlib.sha256((again.root / "sub-01" / "sub-01_design.json").read_bytes()).hexdigest()
+    for path in sorted(figures.glob("*_diagnostics.json")):
+        assert load(path)["design"]["Sha256"] == sha, path.name
+
+
+def test_a_skipped_plan_warns_about_its_earlier_results(two_plan_run: Run, tmp_path: Path) -> None:
+    # hold MedOn shrinks to 10 s: the hold plan is skipped; its results of the first run stay
+    # (never deleted) and the log names them
+    again, before = _rerun_after(
+        two_plan_run,
+        tmp_path,
+        lambda bids: write_recording(bids, "01", "hold", ON, 10, 6),
+        design_config(combine_over=RUN_ONLY),
+    )
+    assert again.summary.failed == 0, again.summary.failures
+    plans = {p["Label"]: p for p in load(again.root / "sub-01" / "sub-01_design.json")["Plans"]}
+    assert plans[HOLD]["Skipped"].startswith("too little valid data")
+    assert plans[REST]["Skipped"] is None
+    hold = sorted(name for name in before if "task-hold" in name)
+    assert len(hold) == 2 * len(DESCS)
+    assert all((again.root / "sub-01" / "eeg" / name).is_file() for name in hold)
+    log = (again.summary.run_dir / "dirconn.log").read_text(encoding="utf-8")
+    warnings_ = [line for line in log.splitlines() if " WARNING " in line and HOLD in line]
+    assert any(all(name in line for name in hold) for line in warnings_), warnings_
+
+
+# --- a member that cannot be read (Ruling 18) -------------------------------------------------
+
+
+def _corrupt(bids: Path, sub: str, acq: str) -> None:
+    """Truncate the FIF file of a recording, so that reading it fails."""
+    (fif,) = (bids / "derivatives" / "roi" / f"sub-{sub}").rglob(f"*acq-{acq}*_eeg.fif")
+    fif.write_bytes(fif.read_bytes()[:100])
+
+
+def test_a_member_that_cannot_be_read_fails_the_run(dataset: Path, tmp_path: Path) -> None:
+    bids = tmp_path / "bids"
+    shutil.copytree(dataset, bids)
+    _corrupt(bids, "02", OFF)
+    result = run(bids, tmp_path / "out", design_config())
+    summary = result.summary
+    assert summary.failed == 1
+    assert summary.exit_code == 1
+    assert summary.done == 4  # sub-01 is planned and run as usual
+    ((label, text),) = summary.failures
+    assert label == "sub-02_datatype-eeg:design"
+    assert "Traceback" in text
+    crash = summary.run_dir / "crash-design-sub-02_datatype-eeg.txt"
+    assert crash.is_file()
+    assert "Traceback" in crash.read_text(encoding="utf-8")
+    (plan,) = load(result.root / "sub-02" / "sub-02_design.json")["Plans"]
+    assert plan["Skipped"].startswith("error: ")
+    provenance = load(summary.run_dir / "provenance.json")
+    assert provenance["tasks"] == {"done": 4, "skipped": 0, "failed": 1}
+
+
+def test_fail_fast_stops_at_a_member_that_cannot_be_read(dataset: Path, tmp_path: Path) -> None:
+    bids = tmp_path / "bids"
+    shutil.copytree(dataset, bids)
+    _corrupt(bids, "02", OFF)
+    result = run(bids, tmp_path / "out", design_config(fail_fast=True))
+    summary = result.summary
+    assert (summary.done, summary.skipped, summary.failed) == (0, 0, 1)
+    assert summary.exit_code == 1
+    assert (summary.run_dir / "crash-design-sub-02_datatype-eeg.txt").is_file()
+    provenance = load(summary.run_dir / "provenance.json")
+    assert provenance["tasks"] == {"done": 0, "skipped": 0, "failed": 1}
+    (skipped,) = provenance["design"]["skipped"]
+    assert skipped["plan"] == "sub-02_datatype-eeg"
+    assert skipped["reason"].startswith("error: ")
+    log = (summary.run_dir / "dirconn.log").read_text(encoding="utf-8")
+    assert "fail_fast" in log
+    assert sidecars(result.root, "01") == []  # no task ran

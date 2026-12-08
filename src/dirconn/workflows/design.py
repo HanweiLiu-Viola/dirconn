@@ -22,6 +22,7 @@ import csv
 import hashlib
 import logging
 import math
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,7 @@ from dirconn.workflows.steps.prepare import NoValidSamplesError
 __all__ = [
     "ConditionRecord",
     "DesignPlan",
+    "DesignPlanningError",
     "DesignResult",
     "MemberRecord",
     "PooledUnit",
@@ -348,11 +350,43 @@ class DesignResult(NamedTuple):
         Two per planned group, in the order of ``design.conditions``.
     ignored : list of dict
         Recordings outside the design, each ``{"label": ..., "reason": ...}``.
+    errors : tuple of (str, str)
+        ``(plan label, traceback text)`` of every group skipped with an ``"error: "`` reason, in
+        the order of ``plans``.
     """
 
     plans: list[DesignPlan]
     units: list[PooledUnit]
     ignored: list[dict[str, str]]
+    errors: tuple[tuple[str, str], ...] = ()
+
+
+class DesignPlanningError(RuntimeError):
+    """The planning of a group failed under ``execution.fail_fast``.
+
+    Raised from the original error (its ``__cause__``); the message is
+    ``"design <label>: <type>: <message>"``.
+
+    Parameters
+    ----------
+    plan : str
+        Label of the group (`DesignPlan.label`).
+    reason : str
+        The skip reason the group would have had, ``"error: <type>: <message>"``.
+    traceback : str
+        Traceback text of the original error.
+    ignored : list of dict
+        The recordings outside the design (`DesignResult.ignored`).
+    """
+
+    def __init__(
+        self, plan: str, reason: str, traceback: str, ignored: Sequence[Mapping[str, str]]
+    ) -> None:
+        super().__init__(f"design {plan}: {reason.removeprefix('error: ')}")
+        self.plan = plan
+        self.reason = reason
+        self.traceback = traceback
+        self.ignored = [dict(item) for item in ignored]
 
 
 def _ordered(entities: Mapping[str, str]) -> dict[str, str]:
@@ -511,8 +545,9 @@ def plan_design(
     and ``combine_over``, and in datatype and level. Per group, in the main process:
 
     1. every member is prepared (``prepared``); a member without valid samples
-       (`NoValidSamplesError`) is dropped, any other error skips the group (and is raised again
-       with ``execution.fail_fast``);
+       (`NoValidSamplesError`) is dropped, any other error skips the group, its traceback kept in
+       ``DesignResult.errors`` (with ``execution.fail_fast`` the planning stops with a
+       `DesignPlanningError` instead);
     2. all members of both conditions must be compatible (continuous, same sampling rate,
        nodes and ``channels.tsv`` units and types);
     3. the members of each condition are concatenated in discovery order;
@@ -543,8 +578,9 @@ def plan_design(
     ------
     ValueError
         If ``cfg.design`` is ``None``.
-    Exception
-        With ``execution.fail_fast``, the error of a member's preparation or of the planning.
+    DesignPlanningError
+        With ``execution.fail_fast``, raised from the error of a member's preparation or of the
+        planning of a group; it names the group.
     """
     design = cfg.design
     if design is None:
@@ -571,6 +607,7 @@ def plan_design(
 
     plans: list[DesignPlan] = []
     pooled: list[PooledUnit] = []
+    errors: list[tuple[str, str]] = []
     for (key_entities, datatype, _level), members in groups.items():
         group = dict(key_entities)
         label = "_".join(
@@ -579,9 +616,11 @@ def plan_design(
         try:
             plan, made = _plan_group(label, group, members, cfg, design, prepared, channel_units)
         except Exception as exc:
-            if cfg.execution.fail_fast:
-                raise
             reason = f"error: {type(exc).__name__}: {exc}"
+            text = traceback.format_exc()
+            if cfg.execution.fail_fast:
+                raise DesignPlanningError(label, reason, text, ignored) from exc
+            errors.append((label, text))
             _log.warning("design %s skipped: %s", label, reason, exc_info=True)
             plan = DesignPlan(
                 label=label,
@@ -608,7 +647,7 @@ def plan_design(
             )
         plans.append(plan)
         pooled.extend(made)
-    return DesignResult(plans=plans, units=pooled, ignored=ignored)
+    return DesignResult(plans=plans, units=pooled, ignored=ignored, errors=tuple(errors))
 
 
 def _plan_group(

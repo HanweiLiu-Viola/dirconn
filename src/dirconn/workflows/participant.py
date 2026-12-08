@@ -41,7 +41,6 @@ from dirconn.io.derivatives import (
     ResultFiles,
     derivative_root,
     filename,
-    result_task_key,
     unit_dir,
     write_dataset_description,
     write_result,
@@ -52,13 +51,21 @@ from dirconn.methods.time_reversal import contrast_desc
 from dirconn.workflows import executor
 from dirconn.workflows._cache import load_timeseries, save_timeseries
 from dirconn.workflows.config import (
+    DesignConfig,
     PipelineConfig,
     analysis_hash,
     config_hash,
     dump_config,
     load_config,
 )
-from dirconn.workflows.design import DesignPlan, PooledUnit, plan_design, pooled_series
+from dirconn.workflows.design import (
+    DesignPlan,
+    DesignPlanningError,
+    PooledUnit,
+    plan_design,
+    pooled_entities,
+    pooled_series,
+)
 from dirconn.workflows.executor import RunSummary, Task, task_key
 from dirconn.workflows.inputs import InputUnit
 from dirconn.workflows.log import close_logging, setup_logging
@@ -425,6 +432,16 @@ def _selection(unit: AnalysisUnit, ts: TimeSeries, cfg: PipelineConfig) -> Order
     return select_shared_order(ts, cfg.estimation)
 
 
+def _unit_design(unit: AnalysisUnit) -> dict[str, Any] | None:
+    """Return the ``Design`` block of a unit's files, ``None`` when there is none.
+
+    A recording has none, nor does a pooled unit whose design record was not written.
+    """
+    if isinstance(unit, PooledUnit):
+        return dict(unit.design) or None
+    return None
+
+
 def _write(
     root: Path,
     unit: AnalysisUnit,
@@ -464,7 +481,7 @@ def _write(
         statistics_note=statistics_note,
         node_regions=None if nodes is None else [ch.region for ch in nodes],
         node_hemispheres=None if nodes is None else [ch.hemisphere for ch in nodes],
-        design=dict(unit.design) if isinstance(unit, PooledUnit) else None,
+        design=_unit_design(unit),
     )
 
 
@@ -504,7 +521,8 @@ def run_controls_task(
     time-reversed record at the record's shared order, and ``desc-<m>tr`` (``desc-trgc`` for
     gc), the time-reversed contrast, reduced to the bands for a frequency-resolved method;
     neither is tested. The sidecar ``TaskKey`` of the last contrast written marks the task as
-    done; without ``controls.time_reversal`` the diagnostics file does.
+    done; without ``controls.time_reversal`` the diagnostics file does. For a pooled unit the
+    diagnostics file also records the unit's ``Design`` block as ``design``.
     """
     payload: ControlsTask = task.payload
     unit = payload.unit
@@ -514,6 +532,9 @@ def run_controls_task(
     record = diagnose(ts, cfg).to_dict()
     record["order_selection"] = None if selection is None else selection.to_dict()
     record["task_key"] = task.key
+    if isinstance(unit, PooledUnit):
+        # the sidecars' Design block: without time reversal this file marks the task as done
+        record["design"] = _unit_design(unit)
     path = diagnostics_path(root, unit)
     _write_atomic(path, json.dumps(record, indent=2) + "\n")
     for desc, est in time_reversal_controls(ts, cfg.estimation, cfg.controls, selection):
@@ -614,24 +635,36 @@ def _sidecar(root: Path, unit: AnalysisUnit, desc: str) -> Path:
     return unit_dir(root, entities, unit.datatype) / name
 
 
-def _diagnostics_key(path: Path) -> str | None:
+def _marks_done(path: Path, task: Task, key_field: str, design_field: str) -> bool:
+    """Whether the JSON file ``path`` marks ``task`` as done.
+
+    It must carry the task's key under ``key_field`` and, for a pooled unit, the unit's current
+    ``Design`` block under ``design_field``.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    key = data.get("task_key") if isinstance(data, dict) else None
-    return key if isinstance(key, str) else None
+        return False
+    if not isinstance(data, dict) or data.get(key_field) != task.key:
+        return False
+    unit = task.payload.unit
+    return not isinstance(unit, PooledUnit) or data.get(design_field) == _unit_design(unit)
 
 
 def _is_done(root: Path, cfg: PipelineConfig, task: Task) -> bool:
-    """Whether the file written last by ``task`` carries its key."""
+    """Whether the file written last by ``task`` carries its key.
+
+    For a pooled unit the file must also carry the unit's current ``Design`` block: the design
+    record of its subject and session (and so ``Design.Sha256``) changes when any plan of the
+    record changes, also when the unit's own recordings do not (Ruling 16).
+    """
     payload = task.payload
     if isinstance(payload, ControlsTask):
         if cfg.controls.time_reversal:
             last = contrast_desc(cfg.controls.time_reversal_methods[-1])
-            return result_task_key(_sidecar(root, payload.unit, last)) == task.key
-        return _diagnostics_key(diagnostics_path(root, payload.unit)) == task.key
-    return result_task_key(_sidecar(root, payload.unit, payload.method)) == task.key
+            return _marks_done(_sidecar(root, payload.unit, last), task, "TaskKey", "Design")
+        return _marks_done(diagnostics_path(root, payload.unit), task, "task_key", "design")
+    return _marks_done(_sidecar(root, payload.unit, payload.method), task, "TaskKey", "Design")
 
 
 def _container() -> dict[str, str | None] | None:
@@ -673,19 +706,50 @@ def _make_run_dir(root: Path, started: datetime) -> Path:
         return run_dir
 
 
+def _write_design_crash(run_dir: Path, plan: str, reason: str, text: str) -> tuple[str, str]:
+    """Write ``crash-design-<plan>.txt`` and return the failure ``(label, traceback)``."""
+    label = f"{plan}:design"
+    (run_dir / f"crash-design-{plan}.txt").write_text(
+        f"{label}\n{reason}\n\n{text}", encoding="utf-8"
+    )
+    return label, text
+
+
+def _earlier_results(
+    root: Path, plan: DesignPlan, units: Mapping[str, InputUnit], design: DesignConfig
+) -> list[Path]:
+    """Return the sidecars of the pooled units of ``plan`` that an earlier run left in ``root``."""
+    labels = [m.label for c in plan.conditions for m in c.members]
+    labels += [d["label"] for c in plan.conditions for d in c.dropped]
+    member = next((units[label] for label in labels if label in units), None)
+    if member is None:
+        return []
+    pooled_away = {design.condition_entity, *design.combine_over}
+    group = {k: v for k, v in member.entities().items() if k not in pooled_away}
+    found: list[Path] = []
+    for condition in design.conditions:
+        entities = pooled_entities(group, design, condition)
+        pattern = filename(entities, desc="*", suffix="conn", ext=".json")
+        found.extend(sorted(unit_dir(root, entities, member.datatype).glob(pattern)))
+    return found
+
+
 def _apply_design(
     units: Sequence[InputUnit],
     cfg: PipelineConfig,
     root: Path,
     run_dir: Path,
     work_dir: Path,
-) -> tuple[list[PooledUnit], dict[str, Any]]:
+) -> tuple[list[PooledUnit], dict[str, Any], tuple[tuple[str, str], ...]]:
     """Plan the design, write its records and return the pooled units and the run's design info.
 
     The members are prepared into the prepared-series cache of ``work_dir``, which the tasks
     reuse. One record per subject and session goes to `design_record_path` (skipped plans
     included), a copy of all of them to ``run_dir/design.json`` (``{path relative to root:
-    record}``). Each pooled unit gets its sidecar ``Design`` block.
+    record}``). Each pooled unit gets its sidecar ``Design`` block. A plan skipped with an
+    ``"error: "`` reason leaves ``crash-design-<plan label>.txt`` in ``run_dir``. A skipped plan
+    whose pooled units have sidecars from an earlier run is logged as a warning naming them;
+    they are left in place.
 
     Returns
     -------
@@ -695,6 +759,13 @@ def _apply_design(
         ``{"records": [...], "skipped": [{"plan", "reason"}, ...], "ignored": [...]}`` for the
         run provenance: record paths relative to ``root`` (sorted), the skipped plans (sorted by
         label) and the recordings outside the design.
+    failures : tuple of (str, str)
+        ``("<plan label>:design", traceback text)`` of every plan skipped with an error.
+
+    Raises
+    ------
+    DesignPlanningError
+        With ``execution.fail_fast``, from `plan_design`; nothing is written then.
     """
     design = cfg.design
     if design is None:
@@ -740,6 +811,26 @@ def _apply_design(
         ({"plan": p.label, "reason": p.skipped} for p in result.plans if p.skipped is not None),
         key=lambda item: item["plan"],
     )
+    reasons = {item["plan"]: item["reason"] for item in skipped}
+    failures = tuple(
+        _write_design_crash(run_dir, label, reasons[label], text) for label, text in result.errors
+    )
+    by_label = {unit.label(): unit for unit in units}
+    for plan in result.plans:
+        if plan.skipped is None:
+            continue
+        earlier = _earlier_results(root, plan, by_label, design)
+        if earlier:
+            _log.warning(
+                "design %s skipped (%s), but %d result(s) of its pooled units from an earlier "
+                "run are in place; their Design.Sha256 no longer matches the design record %s. "
+                "They are left untouched: %s",
+                plan.label,
+                plan.skipped,
+                len(earlier),
+                written[plan.label][0],
+                ", ".join(path.relative_to(root).as_posix() for path in earlier),
+            )
     _log.info(
         "design: %d group(s) planned, %d skipped, %d recording(s) outside the design, "
         "%d record(s) written",
@@ -753,7 +844,52 @@ def _apply_design(
         "skipped": skipped,
         "ignored": [dict(item) for item in result.ignored],
     }
-    return pooled, info
+    return pooled, info, failures
+
+
+def _run_tasks(
+    units: Sequence[AnalysisUnit],
+    cfg: PipelineConfig,
+    bids_dir: Path,
+    out_dir: Path,
+    root: Path,
+    run_dir: Path,
+    resources: Resources,
+) -> RunSummary:
+    """Plan the tasks of ``units`` and run them; a fail_fast stop returns the partial summary."""
+    tasks = plan_tasks(units, cfg)
+    _log.info(
+        "run started: dirconn %s, %d units, %d tasks, %d worker(s), output %s, run dir %s",
+        DIRCONN_VERSION,
+        len(units),
+        len(tasks),
+        resources.nprocs,
+        root,
+        run_dir,
+    )
+    fn = functools.partial(
+        _run_task,
+        cfg=cfg,
+        bids_dir=Path(bids_dir),
+        out_dir=Path(out_dir),
+        work_dir=Path(resources.work_dir),
+        seed=cfg.execution.seed,
+    )
+    try:
+        return executor.run(
+            tasks,
+            fn,
+            workers=resources.nprocs,
+            fail_fast=cfg.execution.fail_fast,
+            log_dir=run_dir,
+            is_done=lambda t: _is_done(root, cfg, t),
+        )
+    except RuntimeError as exc:
+        partial = getattr(exc, "summary", None)
+        if not isinstance(partial, RunSummary):
+            raise
+        _log.error("%s", exc)
+        return partial
 
 
 def run_participant(
@@ -788,9 +924,12 @@ def run_participant(
     Returns
     -------
     ParticipantSummary
-        Task counts and the run directory. Tasks whose last file already carries their key are
-        skipped; failed tasks leave a crash file in the run directory. With
-        ``execution.fail_fast`` the counts cover the tasks run before the stop.
+        Task counts and the run directory. Tasks whose last file already carries their key (and,
+        on a pooled unit, the unit's current ``Design`` block) are skipped; failed tasks leave a
+        crash file in the run directory. A design plan skipped with an ``"error: "`` reason
+        counts as one failed task, labelled ``"<plan label>:design"``, with the crash file
+        ``crash-design-<plan label>.txt``. With ``execution.fail_fast`` the counts cover the
+        tasks run before the stop.
 
     Raises
     ------
@@ -809,8 +948,11 @@ def run_participant(
     cache of ``resources.work_dir``); the design record of each subject and session is written
     (`write_design_record`), copied to the run directory's ``design.json`` and recorded under
     ``design`` in ``provenance.json`` with the skipped plans and the recordings outside the
-    design; the tasks then run on the pooled units. With ``execution.fail_fast`` an error of
-    the planning stops the run before any task.
+    design; the tasks then run on the pooled units. A change of a design record reruns every
+    pooled unit of that record. With ``execution.fail_fast`` an error of the planning stops the
+    run before any task and before any record is written, like a failed task stops the
+    executor: the error is logged, its crash file and ``provenance.json`` are written, and the
+    summary counts one failed task.
     """
     started = datetime.now(timezone.utc)
     root = derivative_root(out_dir)
@@ -828,41 +970,34 @@ def run_participant(
 
         run_units: Sequence[AnalysisUnit] = units
         design: dict[str, Any] | None = None
+        design_failures: tuple[tuple[str, str], ...] = ()
+        stopped: RunSummary | None = None
         if cfg.design is not None:
-            run_units, design = _apply_design(units, cfg, root, run_dir, Path(resources.work_dir))
-        tasks = plan_tasks(run_units, cfg)
-        _log.info(
-            "run started: dirconn %s, %d units, %d tasks, %d worker(s), output %s, run dir %s",
-            DIRCONN_VERSION,
-            len(run_units),
-            len(tasks),
-            resources.nprocs,
-            root,
-            run_dir,
-        )
-        fn = functools.partial(
-            _run_task,
-            cfg=cfg,
-            bids_dir=Path(bids_dir),
-            out_dir=Path(out_dir),
-            work_dir=Path(resources.work_dir),
-            seed=cfg.execution.seed,
-        )
-        try:
-            summary = executor.run(
-                tasks,
-                fn,
-                workers=resources.nprocs,
-                fail_fast=cfg.execution.fail_fast,
-                log_dir=run_dir,
-                is_done=lambda t: _is_done(root, cfg, t),
+            try:
+                run_units, design, design_failures = _apply_design(
+                    units, cfg, root, run_dir, Path(resources.work_dir)
+                )
+            except DesignPlanningError as exc:
+                # execution.fail_fast: stop like the executor after a failed task
+                failure = _write_design_crash(run_dir, exc.plan, exc.reason, exc.traceback)
+                _log.error("design %s failed; stopping (fail_fast): %s", exc.plan, exc.reason)
+                stopped = RunSummary(0, 0, 1, (failure,))
+                design = {
+                    "records": [],
+                    "skipped": [{"plan": exc.plan, "reason": exc.reason}],
+                    "ignored": exc.ignored,
+                }
+        if stopped is not None:
+            summary = stopped
+        else:
+            summary = _run_tasks(run_units, cfg, bids_dir, out_dir, root, run_dir, resources)
+            # a plan skipped with an error counts as a failed task (Ruling 18)
+            summary = RunSummary(
+                done=summary.done,
+                skipped=summary.skipped,
+                failed=summary.failed + len(design_failures),
+                failures=design_failures + summary.failures,
             )
-        except RuntimeError as exc:
-            partial = getattr(exc, "summary", None)
-            if not isinstance(partial, RunSummary):
-                raise
-            _log.error("%s", exc)
-            summary = partial
 
         for label, _ in summary.failures:
             _log.warning("task %s failed; see the crash file in %s", label, run_dir)

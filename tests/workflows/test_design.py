@@ -21,6 +21,7 @@ from dirconn.workflows.config import (
 )
 from dirconn.workflows.design import (
     DesignPlan,
+    DesignPlanningError,
     PooledUnit,
     keep_first_valid,
     plan_design,
@@ -375,8 +376,16 @@ def test_a_failing_member_skips_only_its_subject(caplog):
         assert record["NValid"] is None
         assert cond["NValidBefore"] is None
 
-    with pytest.raises(RuntimeError, match="boom"):
+    # the traceback is kept for the crash file of the participant run
+    ((label, text),) = result.errors
+    assert label == by_subject["01"].label
+    assert "Traceback" in text and "RuntimeError: boom" in text
+
+    with pytest.raises(DesignPlanningError, match="boom") as raised:
         plan_design(units, config(fail_fast=True), lookup(table), channel_units=same_units)
+    assert raised.value.plan == by_subject["01"].label
+    assert raised.value.reason == "error: RuntimeError: boom"
+    assert isinstance(raised.value.__cause__, RuntimeError)
 
 
 def test_units_outside_the_design_are_ignored(caplog):
