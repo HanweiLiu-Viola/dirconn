@@ -9,6 +9,7 @@ root and writes ``logs/CITATION.{html,md,tex,bib}``.
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 import os
@@ -96,6 +97,9 @@ class ResultFacts:
         Distinct surrogate generators of the ``Statistics`` entries: the generator name and
         its ``block_size`` in samples (``None`` without one). Built-in and analytic tests
         have no surrogate generator and are not listed.
+    design : dict or None
+        The sidecar's ``Design`` block for a result of a pooled unit (``Plan``, ``File``,
+        ``SharedOrder``, ``NKeep``, ...); ``None`` for a recording.
     """
 
     method: str
@@ -105,6 +109,7 @@ class ResultFacts:
     tests: tuple[str, ...] = ()
     untested: bool = False
     generators: tuple[tuple[str, int | None], ...] = ()
+    design: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -311,6 +316,113 @@ def _orders(
     return None
 
 
+def _design_config(config: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Return the ``[design]`` table of a configuration, ``None`` when unset."""
+    design = config.get("design")
+    return design if isinstance(design, Mapping) else None
+
+
+def _range(values: Sequence[int], unit: str = "") -> str:
+    """Summarise one number per design: ``"4 <unit>"``, or its range and median."""
+    lo, hi, n = min(values), max(values), len(values)
+    unit = f" {unit}" if unit else ""
+    if lo == hi:
+        return f"{lo}{unit}" if n == 1 else f"{lo}{unit} in all {n} designs"
+    median = f"{statistics.median(values):g}"
+    return f"{lo}{_EN_DASH}{hi}{unit}, median {median} over {n} designs"
+
+
+def _design_text(
+    config: Mapping[str, Any], design: Mapping[str, Any], facts: Sequence[ResultFacts]
+) -> str:
+    """Describe the pooling, the cut to ``n_keep`` and the shared order of a ``[design]`` run."""
+    entity = str(design.get("condition_entity", "acq"))
+    conditions = [str(c) for c in design.get("conditions") or ()]
+    combine = [str(e) for e in design.get("combine_over", ("task", "run"))]
+    label = str(design.get("combined_task_label", "pooled"))
+    min_valid = design.get("min_valid_seconds", 60.0)
+    plans: dict[tuple[Any, Any], Mapping[str, Any]] = {}
+    for f in facts:
+        if isinstance(f.design, Mapping):
+            plans[(f.design.get("File"), f.design.get("Plan"))] = f.design
+    n_keep = [int(d["NKeep"]) for d in plans.values() if isinstance(d.get("NKeep"), int)]
+    shared = [
+        int(d["SharedOrder"]) for d in plans.values() if isinstance(d.get("SharedOrder"), int)
+    ]
+
+    pooled = f" over {_join(combine)}" if combine else ""
+    task = f" (task label '{label}')" if "task" in combine else ""
+    parts = [
+        "Recordings were pooled per condition within each subject and session: the recordings "
+        f"with the same value of the {entity} entity ({_join(conditions)}) were concatenated"
+        f"{pooled} into one unit per condition{task}, and no lag window of a model spanned two "
+        "recordings."
+    ]
+    cut = (
+        "Both conditions were then cut to their first n valid samples, n being the smaller of "
+        "the two conditions' numbers of valid samples"
+    )
+    if n_keep:
+        cut += f" ({_range(n_keep, 'valid samples')})"
+    if isinstance(min_valid, int | float) and not isinstance(min_valid, bool):
+        cut += (
+            f"; subjects with fewer than {_seconds(min_valid)} of valid samples per condition "
+            "were not analysed"
+        )
+    parts.append(cut + ".")
+
+    order_cfg = _option(config, "estimation", "order")
+    order_max = _option(config, "estimation", "order_max")
+    if isinstance(order_cfg, int) and not isinstance(order_cfg, bool):
+        parts.append(f"Both conditions were fitted at the fixed model order {order_cfg}.")
+    else:
+        text = (
+            f"The model order of the autoregressive models was selected by {order_cfg} up to "
+            f"{order_max} on each condition's cut data, and the larger of the two orders was "
+            "used for both conditions"
+        )
+        if shared:
+            text += f" (shared order {_range(shared)})"
+            at_limit = sum(1 for o in shared if o == order_max)
+            if at_limit:
+                text += (
+                    f"; in {at_limit} of {len(shared)} design(s) it was the largest order searched"
+                )
+        parts.append(text + ".")
+    return " ".join(parts)
+
+
+def _takes_freqs(method: str) -> bool:
+    cls = REGISTRY.get(method)
+    return (
+        cls is not None
+        and dataclasses.is_dataclass(cls)
+        and any(f.name == "freqs" for f in dataclasses.fields(cls))
+    )
+
+
+def _grid_text(config: Mapping[str, Any], methods: Sequence[str]) -> str | None:
+    """Describe ``estimation.freqs`` for the methods that take it; ``None`` when unset."""
+    grid = _option(config, "estimation", "freqs")
+    if not isinstance(grid, Mapping) or not {"start", "stop", "step"} <= set(grid):
+        return None
+    taking = [m for m in dict.fromkeys(methods) if _takes_freqs(m)]
+    if not taking:
+        return None
+    return (
+        f"The spectra of {_join(taking)} were evaluated at the frequencies from "
+        f"{float(grid['start']):g} to {float(grid['stop']):g} Hz in steps of "
+        f"{float(grid['step']):g} Hz."
+    )
+
+
+def _time_reversed(config: Mapping[str, Any]) -> list[str]:
+    """Return ``controls.time_reversal_methods``, or ``[]`` when the time reversal is off."""
+    if not _option(config, "controls", "time_reversal"):
+        return []
+    return [str(m) for m in _option(config, "controls", "time_reversal_methods") or ()]
+
+
 def _bands_text(config: Mapping[str, Any]) -> str:
     bands = _section(config, "estimation", "bands")
     items = []
@@ -391,7 +503,13 @@ def _generators_text(facts: Sequence[ResultFacts]) -> str:
     return " and ".join(items)
 
 
-def _tests(config: Mapping[str, Any], facts: Sequence[ResultFacts], numbering: _Numbering) -> str:
+def _tests(
+    config: Mapping[str, Any],
+    facts: Sequence[ResultFacts],
+    numbering: _Numbering,
+    *,
+    pooled: bool = False,
+) -> str:
     test = _option(config, "statistics", "test")
     if test == "none":
         return "Statistical testing was disabled: no statistical test was run."
@@ -407,7 +525,10 @@ def _tests(config: Mapping[str, Any], facts: Sequence[ResultFacts], numbering: _
             f"{' ' + cite if cite else ''}."
         )
         parts.append(
-            "Surrogate statistics used one set of surrogates per recording and method, "
+            "Surrogate statistics used one set of surrogates per pooled unit and method, "
+            "shared by all bands and fitted at the design's shared order."
+            if pooled
+            else "Surrogate statistics used one set of surrogates per recording and method, "
             "shared by all bands and fitted with the recording's selected order."
         )
     else:
@@ -442,13 +563,28 @@ def _tests(config: Mapping[str, Any], facts: Sequence[ResultFacts], numbering: _
 
 def _controls(config: Mapping[str, Any], numbering: _Numbering) -> str | None:
     parts: list[str] = []
-    reversed_methods = _option(config, "controls", "time_reversal_methods") or ()
-    if _option(config, "controls", "time_reversal") and "gc" in reversed_methods:
-        cls = REGISTRY.get(_CONTROL)
-        cite = numbering.cite(cls.info.citations) if cls is not None else ""
+    reversed_methods = _time_reversed(config)
+    cls = REGISTRY.get(_CONTROL)
+    citations = cls.info.citations if cls is not None else ()
+    if "gc" in reversed_methods:
+        cite = numbering.cite(citations)
         parts.append(
             "Time-reversed Granger causality was computed as a control for zero-delay mixing"
             f"{' ' + cite if cite else ''}."
+        )
+    others = [m for m in reversed_methods if m != "gc"]
+    if others:
+        cite = numbering.cite(citations)
+        names = _join([f"{_NAMES.get(m, m)} ({m})" for m in others])
+        resolved = all(
+            (c := REGISTRY.get(m)) is not None and c.info.frequency_resolved for m in others
+        )
+        head = "The same contrast" if "gc" in reversed_methods else "A time-reversed contrast"
+        parts.append(
+            f"{head}, the net flow of the data minus that of the data reversed in time"
+            f"{' ' + cite if cite else ''}, was computed"
+            f"{' at every frequency' if resolved else ''} for {names}, the time-reversed "
+            "data fitted at the model order of the forward fit."
         )
     if _option(config, "controls", "spectral_range_check"):
         parts.append(
@@ -471,7 +607,10 @@ def make_boilerplate(
     ----------
     config : mapping
         Parsed ``dirconn.toml`` (sections ``prepare``, ``estimation``, ``statistics``,
-        ``controls``). Missing keys take the packaged defaults.
+        ``controls`` and ``design``). Missing keys take the packaged defaults. With a
+        ``[design]`` table the order paragraph describes the pooling instead: conditions,
+        pooled entities, the cut to the first ``n_keep`` valid samples and the shared order
+        (read from the ``Design`` blocks of ``facts``).
     facts : sequence of ResultFacts
         One entry per result file; the ``trgc`` control is not described as a method.
     version : str
@@ -486,13 +625,21 @@ def make_boilerplate(
     """
     numbering = _Numbering()
     paragraphs: list[str] = [_preparation(config)]
-    orders = _orders(config, facts, order_selections)
+    design = _design_config(config)
+    orders = (
+        _design_text(config, design, facts)
+        if design is not None
+        else _orders(config, facts, order_selections)
+    )
     if orders:
         paragraphs.append(orders)
     methods = _methods(config, facts, numbering)
-    if methods:
-        paragraphs.append(methods)
-    paragraphs.append(_tests(config, facts, numbering))
+    grid = _grid_text(
+        config, [f.method for f in facts if f.method != _CONTROL] + _time_reversed(config)
+    )
+    if methods or grid:
+        paragraphs.append(" ".join(p for p in (methods, grid) if p))
+    paragraphs.append(_tests(config, facts, numbering, pooled=design is not None))
     controls = _controls(config, numbering)
     if controls:
         paragraphs.append(controls)
@@ -760,6 +907,7 @@ def collect_facts(
                     item = (str(name), None if block is None else int(block))
                     if item not in generators:
                         generators.append(item)
+                design = output.sidecar.get("Design")
                 facts.append(
                     ResultFacts(
                         method=desc,
@@ -769,6 +917,7 @@ def collect_facts(
                         tests=tuple(tests),
                         untested=output.statistics_note is not None,
                         generators=tuple(sorted(generators, key=lambda g: (g[0], g[1] or 0))),
+                        design=dict(design) if isinstance(design, dict) else None,
                     )
                 )
     return facts, selections

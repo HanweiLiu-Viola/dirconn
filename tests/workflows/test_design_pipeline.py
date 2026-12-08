@@ -386,6 +386,20 @@ def test_run_log_holds_a_copy_of_the_records(design_run: Run) -> None:
     (skipped,) = provenance["design"]["skipped"]
     assert skipped["plan"] == "sub-02_datatype-eeg"
     assert skipped["reason"].startswith("too little valid data")
+    # Ruling 20: the pooled units and the recordings they concatenate, for the report
+    units = provenance["design"]["units"]
+    assert [u["Label"] for u in units] == [
+        "sub-01_task-pooled_acq-MedOff",
+        "sub-01_task-pooled_acq-MedOn",
+    ]
+    assert units[0]["Members"] == ["sub-01_task-hold_acq-MedOff", "sub-01_task-rest_acq-MedOff"]
+    assert units[1]["Members"] == ["sub-01_task-rest_acq-MedOn"]
+    assert {u["Plan"] for u in units} == {"sub-01_datatype-eeg"}
+    by_label = {u.label(): u for u in design_run.units}
+    for unit in units:
+        assert len(unit["Sha256"]) == 64
+        assert unit["Sha256"] not in {by_label[m].sha256 for m in unit["Members"]}
+    assert units[0]["Sha256"] != units[1]["Sha256"]
 
 
 def test_without_design_the_units_stay_single_recordings(dataset: Path, tmp_path: Path) -> None:
@@ -581,6 +595,7 @@ def test_fail_fast_stops_at_a_member_that_cannot_be_read(dataset: Path, tmp_path
     (skipped,) = provenance["design"]["skipped"]
     assert skipped["plan"] == "sub-02_datatype-eeg"
     assert skipped["reason"].startswith("error: ")
+    assert provenance["design"]["units"] == []
     log = (summary.run_dir / "dirconn.log").read_text(encoding="utf-8")
     assert "fail_fast" in log
     assert sidecars(result.root, "01") == []  # no task ran

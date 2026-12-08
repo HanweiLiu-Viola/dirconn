@@ -47,6 +47,14 @@ All notable changes to dirconn are listed here. The format follows
   members, dropped recordings, valid samples (and seconds) before and after the cut, the orders,
   `n_keep`, the shared order and the reason a plan was skipped; byte for byte the same for the same
   plans. A copy goes to `logs/run-*/design.json`.
+- `provenance.json` gains `design.units`: each pooled unit's `Label`, `Plan`, `Sha256` and
+  `Members` (the recordings it concatenates). The participant report uses it for the overview
+  rows of pooled units; a failed design plan appears in the Errors table as `design failed`
+  (status `FAIL`, also after a `fail_fast` stop before any task) and a skipped one as
+  `design skipped` with its reason (`WARN`); the methods text of a `[design]` run describes the
+  pooling, the cut to `n_keep` and the shared order instead of per-recording orders, states
+  `estimation.freqs` when set, and has a sentence on the time-reversed contrast of every method in
+  `controls.time_reversal_methods`.
 - Sidecar keys: `NodeRegions` and `NodeHemispheres` on every result; `Design` (`Conditions`,
   `Condition`, `Plan`, `File`, `Sha256` of the design record, `SharedOrder`, `NKeep`) on the results
   of a pooled unit, whose diagnostics file records the same block as `design`.

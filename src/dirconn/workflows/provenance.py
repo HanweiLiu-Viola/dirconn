@@ -142,8 +142,8 @@ def run_provenance(
     excluded : sequence of mapping
         Recordings left out by ``input.exclude``, each ``{"label": ..., "reason": ...}``.
     design : mapping, optional
-        The run's design planning (``records``, ``skipped``, ``ignored``); recorded as
-        ``design`` when given.
+        The run's design planning (``records``, ``skipped``, ``ignored`` and ``units``, the
+        pooled units with the labels of their recordings); recorded as ``design`` when given.
 
     Returns
     -------

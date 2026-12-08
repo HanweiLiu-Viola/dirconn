@@ -186,7 +186,14 @@ def test_trgc_is_stated_only_when_gc_is_time_reversed() -> None:
     controls = {**CONFIG["controls"], "time_reversal_methods": ["ssgc"]}
     bp = make_boilerplate({**CONFIG, "controls": controls}, [_facts()], version="1")
     assert sentence not in _text(bp)
-    assert "Haufe_2013" not in bp.references
+    # the contrast of every time-reversed method is described, with the contrast's citations
+    assert "A time-reversed contrast" in _text(bp)
+    assert "State-space Granger causality (ssgc)" in _text(bp)
+    assert "Haufe_2013" in bp.references
+    off = {**CONFIG["controls"], "time_reversal": False}
+    bp_off = make_boilerplate({**CONFIG, "controls": off}, [_facts()], version="1")
+    assert "time-reversed" not in _text(bp_off).lower()
+    assert "Haufe_2013" not in bp_off.references
 
 
 def test_render_formats() -> None:

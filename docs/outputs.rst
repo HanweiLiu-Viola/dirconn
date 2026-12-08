@@ -232,7 +232,7 @@ The ``controls`` task of every recording writes
   controls task fail too. The sidecar of the last contrast written marks the task as done.
 
 The participant report shows ``desc-trgc`` as the time-reversal control; the other time-reversal
-results are listed apart from the methods and not drawn.
+results are not shown in the report.
 
 Paired designs
 --------------
@@ -433,8 +433,12 @@ never share files, so jobs writing to the same output directory do not overwrite
         - The recordings left out by ``input.exclude``, each with ``label`` and ``reason``.
       * - ``design``
         - Only with ``[design]``: ``records`` (paths of the design records written, relative to
-          the dataset root), ``skipped`` (``plan`` and ``reason`` of every skipped plan) and
-          ``ignored`` (``label`` and ``reason`` of every recording outside the design).
+          the dataset root), ``skipped`` (``plan`` and ``reason`` of every skipped plan),
+          ``ignored`` (``label`` and ``reason`` of every recording outside the design) and
+          ``units``, one entry per pooled unit sorted by ``Label``: ``Label``, ``Plan``,
+          ``Sha256`` (the unit's digest, which its task keys are built from) and ``Members``,
+          the labels of the recordings it concatenates in discovery order, whose files are in
+          ``inputs``. The report reads the overview of a pooled unit from here.
       * - ``config_hash``, ``analysis_hash``
         - Hashes of the configuration (see :doc:`configuration`).
       * - ``resources``

@@ -85,3 +85,34 @@ time_reversal = true
 [statistics]
 n_surrogates = 5
 """
+
+DESIGN_CONFIG = """[prepare]
+resample_hz = "null"
+
+[estimation]
+methods = ["gc"]
+order = "bic"
+order_max = 4
+
+[estimation.freqs]
+start = 1.0
+stop = 40.0
+step = 1.0
+
+[estimation.ssgc]
+check_order_stability = false
+
+[controls]
+time_reversal = true
+time_reversal_methods = ["gc", "ssgc"]
+
+[statistics]
+test = "none"
+
+[design]
+condition_entity = "acq"
+conditions = ["MedOff", "MedOn"]
+combine_over = ["task", "run"]
+combined_task_label = "pooled"
+min_valid_seconds = 5
+"""

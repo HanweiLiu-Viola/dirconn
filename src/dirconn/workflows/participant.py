@@ -775,9 +775,11 @@ def _apply_design(
     units : list of PooledUnit
         The pooled units, in the order of `plan_design`, with ``design`` filled.
     info : dict
-        ``{"records": [...], "skipped": [{"plan", "reason"}, ...], "ignored": [...]}`` for the
-        run provenance: record paths relative to ``root`` (sorted), the skipped plans (sorted by
-        label) and the recordings outside the design.
+        ``{"records": [...], "skipped": [{"plan", "reason"}, ...], "ignored": [...], "units":
+        [{"Label", "Plan", "Sha256", "Members"}, ...]}`` for the run provenance: record paths
+        relative to ``root`` (sorted), the skipped plans (sorted by label), the recordings
+        outside the design, and the pooled units (sorted by label) with their plan, digest and
+        the labels of the recordings they concatenate (discovery order).
     failures : tuple of (str, str)
         ``("<plan label>:design", traceback text)`` of every plan skipped with an error.
 
@@ -864,6 +866,18 @@ def _apply_design(
         "records": sorted(copies),
         "skipped": skipped,
         "ignored": [dict(item) for item in result.ignored],
+        "units": sorted(
+            (
+                {
+                    "Label": unit.label(),
+                    "Plan": unit.design["Plan"],
+                    "Sha256": unit.sha256,
+                    "Members": [member.label() for member in unit.members],
+                }
+                for unit in pooled
+            ),
+            key=lambda item: item["Label"],
+        ),
     }
     return pooled, info, failures
 
@@ -934,7 +948,10 @@ def run_participant(
     out_dir : Path
         Output directory; the dataset is ``out_dir/dirconn``.
     units : sequence of InputUnit
-        Inputs (from `dirconn.workflows.inputs.discover`).
+        Inputs (from `dirconn.workflows.inputs.discover`). With ``cfg.design`` they must hold
+        every recording of each subject and session they include: a partial list would pool
+        fewer recordings into the same pooled files (the CLI refuses task, acquisition and run
+        filters for this reason).
     resources : Resources
         ``nprocs`` worker processes; ``work_dir`` holds the prepared-series cache.
     argv : sequence of str
@@ -968,12 +985,12 @@ def run_participant(
     (`dirconn.workflows.design.plan_design`, in this process, preparing every member into the
     cache of ``resources.work_dir``); the design record of each subject and session is written
     (`write_design_record`), copied to the run directory's ``design.json`` and recorded under
-    ``design`` in ``provenance.json`` with the skipped plans and the recordings outside the
-    design; the tasks then run on the pooled units. A change of a design record reruns every
-    pooled unit of that record. With ``execution.fail_fast`` an error of the planning stops the
-    run before any task and before any record is written, like a failed task stops the
-    executor: the error is logged, its crash file and ``provenance.json`` are written, and the
-    summary counts one failed task.
+    ``design`` in ``provenance.json`` with the skipped plans, the recordings outside the
+    design and the recordings of each pooled unit; the tasks then run on the pooled units. A
+    change of a design record reruns every pooled unit of that record. With
+    ``execution.fail_fast`` an error of the planning stops the run before any task and before
+    any record is written, like a failed task stops the executor: the error is logged, its
+    crash file and ``provenance.json`` are written, and the summary counts one failed task.
     """
     started = datetime.now(timezone.utc)
     root = derivative_root(out_dir)
@@ -1007,6 +1024,7 @@ def run_participant(
                     "records": [],
                     "skipped": [{"plan": exc.plan, "reason": exc.reason}],
                     "ignored": exc.ignored,
+                    "units": [],
                 }
         if stopped is not None:
             summary = stopped
