@@ -121,6 +121,7 @@ def run_provenance(
     resources: Resources,
     summary: RunSummary,
     excluded: Sequence[Mapping[str, str]] = (),
+    design: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Describe a finished run.
 
@@ -140,16 +141,21 @@ def run_provenance(
         Task counts.
     excluded : sequence of mapping
         Recordings left out by ``input.exclude``, each ``{"label": ..., "reason": ...}``.
+    design : mapping, optional
+        The run's design planning (``records``, ``skipped``, ``ignored``); recorded as
+        ``design`` when given.
 
     Returns
     -------
     dict
         JSON-serialisable record with the keys ``command started finished hostname platform
-        python versions image git inputs excluded config_hash analysis_hash resources tasks``.
+        python versions image git inputs excluded config_hash analysis_hash resources tasks``,
+        and ``design`` when ``design`` is given. ``inputs`` are the recordings, also when a
+        design pooled them.
     """
     res = asdict(resources)
     res["work_dir"] = str(resources.work_dir)
-    return {
+    record: dict[str, Any] = {
         "command": list(argv),
         "started": _iso(started),
         "finished": _iso(finished),
@@ -176,6 +182,9 @@ def run_provenance(
         "resources": res,
         "tasks": {"done": summary.done, "skipped": summary.skipped, "failed": summary.failed},
     }
+    if design is not None:
+        record["design"] = dict(design)
+    return record
 
 
 def write_environment_lock(root: Path) -> None:

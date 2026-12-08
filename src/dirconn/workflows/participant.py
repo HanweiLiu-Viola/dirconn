@@ -12,10 +12,17 @@ for gc), so a failing method task never takes the controls of its unit down with
 method fail make the controls task fail as well. The sidecar of the last contrast marks the
 controls task as done (the diagnostics file when ``controls.time_reversal`` is off). All tasks
 of a unit share the prepared series through a cache in the work directory.
+
+With a ``[design]`` section the recordings are first planned into pooled units
+(`dirconn.workflows.design.plan_design`, in the main process, before the tasks are planned): one
+design record per subject and session (`write_design_record`, a copy of every record in the run
+directory's ``design.json``), and the tasks run on the `PooledUnit` of each condition instead of
+on the recordings. Without it every recording is a unit of its own.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import hashlib
 import json
@@ -40,6 +47,7 @@ from dirconn.io.derivatives import (
     write_result,
 )
 from dirconn.io.readers import read_unit
+from dirconn.methods.mvar import OrderSelection
 from dirconn.methods.time_reversal import contrast_desc
 from dirconn.workflows import executor
 from dirconn.workflows._cache import load_timeseries, save_timeseries
@@ -50,6 +58,7 @@ from dirconn.workflows.config import (
     dump_config,
     load_config,
 )
+from dirconn.workflows.design import DesignPlan, PooledUnit, plan_design, pooled_series
 from dirconn.workflows.executor import RunSummary, Task, task_key
 from dirconn.workflows.inputs import InputUnit
 from dirconn.workflows.log import close_logging, setup_logging
@@ -67,17 +76,20 @@ from dirconn.workflows.steps.test import test_significance, untested_reason
 
 __all__ = [
     "CONTROLS",
+    "AnalysisUnit",
     "ConfigMismatchError",
     "ControlsTask",
     "ParticipantSummary",
     "UnitTask",
     "check_existing_config",
+    "design_record_path",
     "diagnostics_path",
     "events_tsv_for",
     "plan_tasks",
     "run_controls_task",
     "run_participant",
     "run_unit_task",
+    "write_design_record",
 ]
 
 _log = logging.getLogger("dirconn.workflows.participant")
@@ -85,6 +97,11 @@ _log = logging.getLogger("dirconn.workflows.participant")
 CONFIG_FILE = "dirconn.toml"
 #: Name of the per-unit controls task in task keys and labels.
 CONTROLS = "controls"
+#: Name of the copy of the run's design records in the run directory.
+DESIGN_COPY = "design.json"
+
+#: What a task runs on: one recording, or the pooled recordings of one condition of a design.
+AnalysisUnit = InputUnit | PooledUnit
 
 
 class ConfigMismatchError(RuntimeError):
@@ -97,13 +114,13 @@ class UnitTask:
 
     Parameters
     ----------
-    unit : InputUnit
-        The recording.
+    unit : InputUnit or PooledUnit
+        The recording, or the pooled unit of a design condition.
     method : str
         Registry name of the estimator.
     """
 
-    unit: InputUnit
+    unit: AnalysisUnit
     method: str
 
 
@@ -113,11 +130,11 @@ class ControlsTask:
 
     Parameters
     ----------
-    unit : InputUnit
-        The recording.
+    unit : InputUnit or PooledUnit
+        The recording, or the pooled unit of a design condition.
     """
 
-    unit: InputUnit
+    unit: AnalysisUnit
 
 
 @dataclass(frozen=True)
@@ -188,13 +205,13 @@ def check_existing_config(root: Path, cfg: PipelineConfig) -> None:
         )
 
 
-def plan_tasks(units: Sequence[InputUnit], cfg: PipelineConfig) -> list[Task]:
+def plan_tasks(units: Sequence[AnalysisUnit], cfg: PipelineConfig) -> list[Task]:
     """Return the controls task and one task per method for every unit.
 
     Parameters
     ----------
-    units : sequence of InputUnit
-        Inputs, in discovery order.
+    units : sequence of InputUnit or PooledUnit
+        Inputs, in discovery order, or the pooled units of a design.
     cfg : PipelineConfig
         Supplies the methods (in configuration order) and the analysis hash.
 
@@ -242,7 +259,7 @@ def events_tsv_for(unit: InputUnit) -> Path | None:
     return events if events.is_file() else None
 
 
-def diagnostics_path(root: Path, unit: InputUnit) -> Path:
+def diagnostics_path(root: Path, unit: AnalysisUnit) -> Path:
     """Return ``<unit dir>/figures/<label>_diagnostics.json`` of ``unit`` below ``root``."""
     figures = unit_dir(root, unit.entities(), unit.datatype) / "figures"
     return figures / f"{unit.label()}_diagnostics.json"
@@ -274,12 +291,80 @@ def _replace(source: Path, target: Path) -> None:
         source.unlink(missing_ok=True)
 
 
-def _write_atomic(path: Path, text: str) -> None:
-    """Write ``text`` to a temporary file next to ``path`` and move it into place."""
+def _write_atomic(path: Path, text: str, *, newline: str | None = None) -> None:
+    """Write ``text`` to a temporary file next to ``path`` and move it into place.
+
+    ``newline`` is passed to `Path.write_text`: ``None`` writes the platform's line ending, a
+    fixed line ending gives the same bytes on every platform.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8", newline=newline)
     _replace(tmp, path)
+
+
+def design_record_path(root: Path, subject: str, session: str | None) -> Path:
+    """Return ``root/sub-XX[/ses-YY]/sub-XX[_ses-YY]_design.json``, the design record."""
+    path = Path(root) / f"sub-{subject}"
+    name = f"sub-{subject}"
+    if session:
+        path = path / f"ses-{session}"
+        name = f"{name}_ses-{session}"
+    return path / f"{name}_design.json"
+
+
+def _design_record_text(plans: Sequence[DesignPlan], analysis_hash: str) -> str:
+    record = {
+        "AnalysisHash": analysis_hash,
+        "DirconnVersion": DIRCONN_VERSION,
+        "Plans": [plan.to_dict() for plan in sorted(plans, key=lambda p: p.label)],
+    }
+    return json.dumps(record, sort_keys=True, indent=2, allow_nan=False) + "\n"
+
+
+def write_design_record(
+    root: Path, plans: Sequence[DesignPlan], analysis_hash: str
+) -> tuple[Path, str]:
+    """Write the design record of one subject and session.
+
+    Parameters
+    ----------
+    root : Path
+        Derivatives dataset root.
+    plans : sequence of DesignPlan
+        Every plan of the subject and session, skipped ones included.
+    analysis_hash : str
+        ``analysis_hash`` of the run's configuration.
+
+    Returns
+    -------
+    path : Path
+        The record, `design_record_path`.
+    sha256 : str
+        Digest of the record's bytes (the ``Design.Sha256`` of the result sidecars).
+
+    Raises
+    ------
+    ValueError
+        If ``plans`` is empty or its plans belong to different subjects or sessions.
+
+    Notes
+    -----
+    The record is ``{"AnalysisHash", "DirconnVersion", "Plans"}``, the plans sorted by their
+    label (`DesignPlan.to_dict`), written as JSON with sorted keys, an indent of 2 and LF line
+    endings, without a time stamp: the same plans give the same bytes. It is written
+    atomically every time, also when unchanged.
+    """
+    keys = {(plan.subject, plan.session) for plan in plans}
+    if len(keys) != 1:
+        raise ValueError(
+            f"A design record holds the plans of one subject and session, got {sorted(keys)}."
+        )
+    ((subject, session),) = keys
+    text = _design_record_text(plans, analysis_hash)
+    path = design_record_path(root, subject, session)
+    _write_atomic(path, text, newline="\n")
+    return path, hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _prepared(unit: InputUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSeries:
@@ -326,9 +411,23 @@ def _prepared(unit: InputUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSerie
     return ts
 
 
+def _series(unit: AnalysisUnit, cfg: PipelineConfig, work_dir: Path) -> TimeSeries:
+    """Return the prepared series of a unit; a pooled unit concatenates its prepared members."""
+    if isinstance(unit, PooledUnit):
+        return pooled_series(unit, lambda member: _prepared(member, cfg, work_dir))
+    return _prepared(unit, cfg, work_dir)
+
+
+def _selection(unit: AnalysisUnit, ts: TimeSeries, cfg: PipelineConfig) -> OrderSelection | None:
+    """Return the order selection of a unit: selected on ``ts``, the design's when pooled."""
+    if isinstance(unit, PooledUnit):
+        return unit.selection
+    return select_shared_order(ts, cfg.estimation)
+
+
 def _write(
     root: Path,
-    unit: InputUnit,
+    unit: AnalysisUnit,
     task: Task,
     cfg: PipelineConfig,
     bids_dir: Path,
@@ -343,7 +442,8 @@ def _write(
     """Write one result; node metadata and sampling rate come from the prepared series ``ts``.
 
     The node kinds, regions and hemispheres are looked up by name in the order of
-    ``conn.source``; they are omitted when a node is not a channel of ``ts``.
+    ``conn.source``; they are omitted when a node is not a channel of ``ts``. A pooled unit's
+    sidecar gets its ``Design`` block.
     """
     by_name = {ch.name: ch for ch in ts.channels}
     nodes = [by_name[name] for name in conn.source] if set(conn.source) <= set(by_name) else None
@@ -364,6 +464,7 @@ def _write(
         statistics_note=statistics_note,
         node_regions=None if nodes is None else [ch.region for ch in nodes],
         node_hemispheres=None if nodes is None else [ch.hemisphere for ch in nodes],
+        design=dict(unit.design) if isinstance(unit, PooledUnit) else None,
     )
 
 
@@ -408,8 +509,8 @@ def run_controls_task(
     payload: ControlsTask = task.payload
     unit = payload.unit
     root = derivative_root(out_dir)
-    ts = _prepared(unit, cfg, work_dir)
-    selection = select_shared_order(ts, cfg.estimation)
+    ts = _series(unit, cfg, work_dir)
+    selection = _selection(unit, ts, cfg)
     record = diagnose(ts, cfg).to_dict()
     record["order_selection"] = None if selection is None else selection.to_dict()
     record["task_key"] = task.key
@@ -464,9 +565,10 @@ def run_unit_task(
     """
     payload: UnitTask = task.payload
     unit, method = payload.unit, payload.method
-    ts = _prepared(unit, cfg, work_dir)
-    # one order for every method of the record, and for the surrogates of its test
-    selection = select_shared_order(ts, cfg.estimation)
+    ts = _series(unit, cfg, work_dir)
+    # one order for every method of the record, and for the surrogates of its test (a pooled
+    # unit has the order shared by the conditions of its design)
+    selection = _selection(unit, ts, cfg)
     order = None if selection is None else selection.order
     est = estimate(ts, method, cfg.estimation, selection)
     estimator = build_estimator(method, cfg.estimation, ts, order)
@@ -506,7 +608,7 @@ def _run_task(
         )
 
 
-def _sidecar(root: Path, unit: InputUnit, desc: str) -> Path:
+def _sidecar(root: Path, unit: AnalysisUnit, desc: str) -> Path:
     entities = unit.entities()
     name = filename(entities, desc=desc, suffix="conn", ext=".json")
     return unit_dir(root, entities, unit.datatype) / name
@@ -571,6 +673,89 @@ def _make_run_dir(root: Path, started: datetime) -> Path:
         return run_dir
 
 
+def _apply_design(
+    units: Sequence[InputUnit],
+    cfg: PipelineConfig,
+    root: Path,
+    run_dir: Path,
+    work_dir: Path,
+) -> tuple[list[PooledUnit], dict[str, Any]]:
+    """Plan the design, write its records and return the pooled units and the run's design info.
+
+    The members are prepared into the prepared-series cache of ``work_dir``, which the tasks
+    reuse. One record per subject and session goes to `design_record_path` (skipped plans
+    included), a copy of all of them to ``run_dir/design.json`` (``{path relative to root:
+    record}``). Each pooled unit gets its sidecar ``Design`` block.
+
+    Returns
+    -------
+    units : list of PooledUnit
+        The pooled units, in the order of `plan_design`, with ``design`` filled.
+    info : dict
+        ``{"records": [...], "skipped": [{"plan", "reason"}, ...], "ignored": [...]}`` for the
+        run provenance: record paths relative to ``root`` (sorted), the skipped plans (sorted by
+        label) and the recordings outside the design.
+    """
+    design = cfg.design
+    if design is None:
+        raise ValueError("_apply_design needs a [design] section in the configuration.")
+    result = plan_design(units, cfg, prepared=lambda unit: _prepared(unit, cfg, work_dir))
+    digest = analysis_hash(cfg)
+
+    by_record: dict[tuple[str, str], list[DesignPlan]] = {}
+    for plan in result.plans:
+        by_record.setdefault((plan.subject, plan.session or ""), []).append(plan)
+    written: dict[str, tuple[str, str]] = {}  # plan label -> (record path, sha256)
+    copies: dict[str, Any] = {}
+    for key in sorted(by_record):
+        path, sha = write_design_record(root, by_record[key], digest)
+        rel = path.relative_to(root).as_posix()
+        copies[rel] = json.loads(path.read_text(encoding="utf-8"))
+        for plan in by_record[key]:
+            written[plan.label] = (rel, sha)
+    _write_atomic(run_dir / DESIGN_COPY, json.dumps(copies, sort_keys=True, indent=2) + "\n")
+
+    plan_of = {
+        member.label: plan
+        for plan in result.plans
+        for condition in plan.conditions
+        for member in condition.members
+    }
+    pooled = []
+    for unit in result.units:
+        plan = plan_of[unit.members[0].label()]
+        rel, sha = written[plan.label]
+        block = {
+            "Conditions": list(design.conditions),
+            "Condition": unit.condition,
+            "Plan": plan.label,
+            "File": rel,
+            "Sha256": sha,
+            "SharedOrder": int(unit.shared_order),
+            "NKeep": int(unit.n_keep),
+        }
+        pooled.append(dataclasses.replace(unit, design=block))
+
+    skipped = sorted(
+        ({"plan": p.label, "reason": p.skipped} for p in result.plans if p.skipped is not None),
+        key=lambda item: item["plan"],
+    )
+    _log.info(
+        "design: %d group(s) planned, %d skipped, %d recording(s) outside the design, "
+        "%d record(s) written",
+        len(result.plans) - len(skipped),
+        len(skipped),
+        len(result.ignored),
+        len(copies),
+    )
+    info = {
+        "records": sorted(copies),
+        "skipped": skipped,
+        "ignored": [dict(item) for item in result.ignored],
+    }
+    return pooled, info
+
+
 def run_participant(
     cfg: PipelineConfig,
     *,
@@ -618,6 +803,14 @@ def run_participant(
     ``dirconn.toml`` and ``dataset_description.json`` are written only when absent. Every run
     gets its own directory below ``logs/`` (see `ParticipantSummary`). The log handlers are
     removed when the function returns.
+
+    With ``cfg.design`` the recordings are planned into pooled units first
+    (`dirconn.workflows.design.plan_design`, in this process, preparing every member into the
+    cache of ``resources.work_dir``); the design record of each subject and session is written
+    (`write_design_record`), copied to the run directory's ``design.json`` and recorded under
+    ``design`` in ``provenance.json`` with the skipped plans and the recordings outside the
+    design; the tasks then run on the pooled units. With ``execution.fail_fast`` an error of
+    the planning stops the run before any task.
     """
     started = datetime.now(timezone.utc)
     root = derivative_root(out_dir)
@@ -633,11 +826,15 @@ def run_participant(
         # execution/output may differ between runs; each run records its own configuration.
         dump_config(cfg, run_dir / CONFIG_FILE)
 
-        tasks = plan_tasks(units, cfg)
+        run_units: Sequence[AnalysisUnit] = units
+        design: dict[str, Any] | None = None
+        if cfg.design is not None:
+            run_units, design = _apply_design(units, cfg, root, run_dir, Path(resources.work_dir))
+        tasks = plan_tasks(run_units, cfg)
         _log.info(
             "run started: dirconn %s, %d units, %d tasks, %d worker(s), output %s, run dir %s",
             DIRCONN_VERSION,
-            len(units),
+            len(run_units),
             len(tasks),
             resources.nprocs,
             root,
@@ -685,6 +882,7 @@ def run_participant(
             resources=resources,
             summary=summary,
             excluded=[{"label": e.label(), "reason": e.reason} for e in cfg.input.exclude],
+            design=design,
         )
         (run_dir / "provenance.json").write_text(
             json.dumps(record, indent=2) + "\n", encoding="utf-8"

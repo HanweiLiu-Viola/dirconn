@@ -468,7 +468,7 @@ def test_plan_tasks_gives_the_two_conditions_distinct_keys():
     result = plan_design(units1 + units2, cfg, lookup(table), channel_units=same_units)
     assert len(result.units) == 4
 
-    tasks = plan_tasks(result.units, cfg)  # type: ignore[arg-type]
+    tasks = plan_tasks(result.units, cfg)
     keys = [task.key for task in tasks]
     assert len(tasks) == 4 * (1 + len(cfg.estimation.methods))
     assert len(set(keys)) == len(keys)
