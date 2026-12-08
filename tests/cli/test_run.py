@@ -124,22 +124,27 @@ def test_cli_refuses_changed_config(bids_tiny_copy: Path, tmp_path: Path):
 
 def test_cli_exit_code_1_when_one_task_fails(bids_tiny_copy: Path, tmp_path: Path):
     out = tmp_path / "out"
+    # pdc is broken, not gc: [estimation.gc] also applies to the time reversal of gc in the
+    # controls task (R6), which would fail too
+    config = TEST_CONFIG.replace('methods = ["gc"]', 'methods = ["gc", "pdc"]')
     proc = _participant(
         bids_tiny_copy,
         out,
-        _write_config(tmp_path),
+        _write_config(tmp_path, config),
         "--participant-label",
         "02",
         "--session-id",
         "ses-01",
         "--set",
-        "estimation.params.gc.order=100000",
+        "estimation.params.pdc.order=100000",
     )
     assert proc.returncode == 1, proc.stderr
-    assert "done 1, skipped 0, failed 1" in proc.stderr
+    # the controls task and gc are done, pdc fails
+    assert "done 2, skipped 0, failed 1" in proc.stderr
     (run_dir,) = _run_dirs(out)
-    assert _tasks(run_dir) == {"done": 1, "skipped": 0, "failed": 1}
-    assert len(list(run_dir.glob("crash-*"))) == 1
+    assert _tasks(run_dir) == {"done": 2, "skipped": 0, "failed": 1}
+    (crash,) = run_dir.glob("crash-*")
+    assert ":pdc" in crash.read_text(encoding="utf-8")
 
 
 def test_unknown_participant_exits_two(bids_tiny_copy: Path, tmp_path: Path):
