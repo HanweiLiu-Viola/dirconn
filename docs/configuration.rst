@@ -40,7 +40,9 @@ The file
      method = "state_space"
 
   It is stored as ``estimation.params.gc.method``. Options may be given only for methods listed in
-  ``estimation.methods``; an option the estimator does not have makes its task fail.
+  ``estimation.methods`` and, with ``controls.time_reversal`` set, in
+  ``controls.time_reversal_methods`` (whose time reversal uses them); an option the estimator does
+  not have makes its task fail.
   ``dirconn-bids list-methods`` lists the method names, and :doc:`api` the options of each
   estimator. ``estimation.order`` and ``estimation.order_max`` are passed as ``order`` and
   ``max_order`` to the estimators that have these options, unless the sub-table sets them.
@@ -354,8 +356,22 @@ Run once per recording by its ``controls`` task.
    * - ``controls.time_reversal``
      - boolean
      - ``true``
-     - Also compute time-reversed Granger causality (TRGC, with ``estimation.order`` and
-       ``estimation.order_max``) and write it as ``desc-trgc``, without tests.
+     - Also compute the time reversal of the methods in ``controls.time_reversal_methods``,
+       without tests.
+   * - ``controls.time_reversal_methods``
+     - list of ``"gc"`` and ``"ssgc"``, no repeats; not empty with ``time_reversal``
+     - ``["gc"]``
+     - Methods whose time reversal is computed, in this order. For each method ``m`` two results
+       are written: ``desc-<m>rev``, ``m`` fitted on the recording reversed in time (at the
+       recording's order, which is not selected again on the reversed data; its provenance keeps
+       the method name ``m`` and records a ``time_reversed_input`` step), and ``desc-<m>tr``, the
+       time-reversed contrast ``(F_ij - F_ji) - (R_ij - R_ji)`` of the fit ``F`` on the recording
+       and the fit ``R`` on its reversal (antisymmetric, signed; reduced to the bands for
+       ``ssgc``). The contrast of ``gc`` is named ``desc-trgc`` and equals time-reversed Granger
+       causality. Both fits use the method's ``[estimation.<m>]`` options, which may be given
+       for a method listed here even when it is not in ``estimation.methods``; ``F`` is then
+       fitted in the ``controls`` task only and not written. Only methods that support time
+       reversal are accepted (``dirconn.methods.base.MethodInfo.supports_time_reversal``).
    * - ``controls.spectral_range_check``
      - boolean
      - ``true``
@@ -556,6 +572,7 @@ every key:
 
    [controls]
    time_reversal = true                   # also compute time-reversed controls
+   time_reversal_methods = ["gc"]         # gc and/or ssgc: desc-<m>rev and desc-<m>tr (trgc)
    spectral_range_check = true            # check bands against the usable spectral range
 
    [output]

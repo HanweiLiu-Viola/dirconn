@@ -5,9 +5,13 @@ opens a run directory below ``logs/`` (log, progress, crash files, lock file, pr
 the tasks, runs them with the idempotent executor and records the run in ``provenance.json``.
 
 Each unit gets one task per method (`run_unit_task`: estimate, test, write ``desc-<method>``)
-and one controls task (`run_controls_task`: diagnostics and the time-reversal control), so a
-failing method never takes the controls of its unit down with it. All tasks of a unit share the
-prepared series through a cache in the work directory.
+and one controls task (`run_controls_task`: diagnostics and the time reversal of every method of
+``controls.time_reversal_methods``, written as ``desc-<m>rev`` and ``desc-<m>tr``, ``desc-trgc``
+for gc), so a failing method task never takes the controls of its unit down with it. A method's
+``[estimation.<m>]`` parameters apply to its time reversal too, so parameters that make the
+method fail make the controls task fail as well. The sidecar of the last contrast marks the
+controls task as done (the diagnostics file when ``controls.time_reversal`` is off). All tasks
+of a unit share the prepared series through a cache in the work directory.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ from dirconn.io.derivatives import (
     write_result,
 )
 from dirconn.io.readers import read_unit
+from dirconn.methods.time_reversal import contrast_desc
 from dirconn.workflows import executor
 from dirconn.workflows._cache import load_timeseries, save_timeseries
 from dirconn.workflows.config import (
@@ -54,7 +59,7 @@ from dirconn.workflows.provenance import (
     run_provenance,
     write_environment_lock,
 )
-from dirconn.workflows.steps.control import time_reversal_control
+from dirconn.workflows.steps.control import time_reversal_controls
 from dirconn.workflows.steps.diagnose import diagnose
 from dirconn.workflows.steps.estimate import build_estimator, estimate, select_shared_order
 from dirconn.workflows.steps.prepare import prepare
@@ -104,7 +109,7 @@ class UnitTask:
 
 @dataclass(frozen=True)
 class ControlsTask:
-    """Payload of the controls task of a unit (diagnostics and time-reversal control).
+    """Payload of the controls task of a unit (diagnostics and time-reversal controls).
 
     Parameters
     ----------
@@ -370,7 +375,7 @@ def run_controls_task(
     out_dir: Path,
     work_dir: Path,
 ) -> Path:
-    """Run the controls task of a unit: diagnostics and the time-reversal control.
+    """Run the controls task of a unit: diagnostics and the time-reversal controls.
 
     Parameters
     ----------
@@ -392,9 +397,13 @@ def run_controls_task(
 
     Notes
     -----
-    With ``controls.time_reversal`` the TRGC result is written as ``desc-trgc`` (no tests)
-    after the diagnostics, and its sidecar's ``TaskKey`` marks the task as done; otherwise the
-    diagnostics file does.
+    The diagnostics are written first. With ``controls.time_reversal``, then, for every method
+    ``m`` of ``controls.time_reversal_methods`` in configuration order
+    (`dirconn.workflows.steps.control.time_reversal_controls`): ``desc-<m>rev``, the fit on the
+    time-reversed record at the record's shared order, and ``desc-<m>tr`` (``desc-trgc`` for
+    gc), the time-reversed contrast, reduced to the bands for a frequency-resolved method;
+    neither is tested. The sidecar ``TaskKey`` of the last contrast written marks the task as
+    done; without ``controls.time_reversal`` the diagnostics file does.
     """
     payload: ControlsTask = task.payload
     unit = payload.unit
@@ -406,10 +415,18 @@ def run_controls_task(
     record["task_key"] = task.key
     path = diagnostics_path(root, unit)
     _write_atomic(path, json.dumps(record, indent=2) + "\n")
-    control = time_reversal_control(ts, cfg.estimation, cfg.controls, selection)
-    if control is not None:
+    for desc, est in time_reversal_controls(ts, cfg.estimation, cfg.controls, selection):
         _write(
-            root, unit, task, cfg, bids_dir, ts=ts, desc="trgc", conn=control, bands={}, tests=()
+            root,
+            unit,
+            task,
+            cfg,
+            bids_dir,
+            ts=ts,
+            desc=desc,
+            conn=est.full,
+            bands=est.bands,
+            tests=(),
         )
     return path
 
@@ -509,7 +526,8 @@ def _is_done(root: Path, cfg: PipelineConfig, task: Task) -> bool:
     payload = task.payload
     if isinstance(payload, ControlsTask):
         if cfg.controls.time_reversal:
-            return result_task_key(_sidecar(root, payload.unit, "trgc")) == task.key
+            last = contrast_desc(cfg.controls.time_reversal_methods[-1])
+            return result_task_key(_sidecar(root, payload.unit, last)) == task.key
         return _diagnostics_key(diagnostics_path(root, payload.unit)) == task.key
     return result_task_key(_sidecar(root, payload.unit, payload.method)) == task.key
 

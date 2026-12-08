@@ -336,7 +336,9 @@ class EstimationConfig(_Section):
         within ``[start, stop]``, and the methods that get the grid may not set ``freqs``,
         ``fmax`` or ``n_freqs`` in ``params``.
     params : dict of str to dict
-        Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``.
+        Per-method keyword arguments; the TOML sub-table ``[estimation.<method>]``. Each key
+        must be in ``methods`` or, with ``controls.time_reversal``, in
+        ``controls.time_reversal_methods``; `PipelineConfig` checks this.
     """
 
     methods: tuple[str, ...] = ("gc",)
@@ -394,9 +396,8 @@ class EstimationConfig(_Section):
                 raise ValueError(
                     f"exclude_freqs range must satisfy 0 <= lo < hi, got ({lo}, {hi})."
                 )
-        stray = [m for m in self.params if m not in self.methods]
-        if stray:
-            raise ValueError(f"params given for method(s) {stray} that are not in methods.")
+        # params of methods outside `methods` are checked by PipelineConfig, which also knows
+        # controls.time_reversal_methods (R7)
         if "bands" in self.params.get("psi", {}):
             raise ValueError(
                 "psi takes its bands from estimation.bands; remove bands from [estimation.psi]."
@@ -469,12 +470,39 @@ class ControlsConfig(_Section):
     ----------
     time_reversal : bool
         Also compute time-reversed controls.
+    time_reversal_methods : tuple of str
+        Methods whose time reversal is computed when ``time_reversal`` is set: each is fitted
+        on the time-reversed record (``desc-<m>rev``) and contrasted with its fit on the record
+        (``desc-<m>tr``; ``desc-trgc`` for gc). Each must be a method whose ``MethodInfo`` has
+        ``supports_time_reversal`` (gc, ssgc); no repeats; not empty when ``time_reversal`` is
+        set. They need not be in ``estimation.methods``.
     spectral_range_check : bool
         Check that the requested bands lie within the usable spectral range.
     """
 
     time_reversal: bool = True
+    time_reversal_methods: tuple[str, ...] = ("gc",)
     spectral_range_check: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> ControlsConfig:
+        allowed = sorted(m for m, cls in REGISTRY.items() if cls.info.supports_time_reversal)
+        bad = [m for m in self.time_reversal_methods if m not in allowed]
+        if bad:
+            raise ValueError(
+                f"time_reversal_methods {bad} do not support time reversal; allowed: {allowed}."
+            )
+        repeated = sorted(
+            {m for m in self.time_reversal_methods if self.time_reversal_methods.count(m) > 1}
+        )
+        if repeated:
+            raise ValueError(f"time_reversal_methods has repeated method(s) {repeated}.")
+        if self.time_reversal and not self.time_reversal_methods:
+            raise ValueError(
+                "time_reversal_methods must not be empty when time_reversal is set; "
+                "set time_reversal = false to turn the control off."
+            )
+        return self
 
 
 class OutputConfig(_Section):
@@ -610,6 +638,15 @@ class PipelineConfig(_Section):
         if self.schema_version != _SCHEMA_VERSION:
             raise ValueError(
                 f"unsupported schema_version {self.schema_version}; expected {_SCHEMA_VERSION}."
+            )
+        configured = set(self.estimation.methods)
+        if self.controls.time_reversal:
+            configured |= set(self.controls.time_reversal_methods)
+        stray = [m for m in self.estimation.params if m not in configured]
+        if stray:
+            raise ValueError(
+                f"params given for method(s) {stray} that are not in methods (nor in "
+                "controls.time_reversal_methods with controls.time_reversal set)."
             )
         fs = self.prepare.resample_hz
         if fs is not None:

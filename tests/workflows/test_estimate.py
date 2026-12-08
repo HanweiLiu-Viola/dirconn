@@ -10,7 +10,7 @@ from dirconn.workflows.config import (
     PrepareConfig,
     StatisticsConfig,
 )
-from dirconn.workflows.steps.control import time_reversal_control
+from dirconn.workflows.steps.control import time_reversal_controls
 from dirconn.workflows.steps.estimate import build_estimator, estimate
 from dirconn.workflows.steps.prepare import prepare
 from dirconn.workflows.steps.test import test_significance as run_significance
@@ -74,13 +74,14 @@ def test_params_override_order(ts):
     assert build_estimator("gc", _cfg(order=3)).order == 3
 
 
-def test_time_reversal_control_returns_trgc(ts):
+def test_time_reversal_controls_return_gcrev_and_trgc(ts):
     cfg = _cfg()
-    assert time_reversal_control(ts, cfg, ControlsConfig(time_reversal=False)) is None
-    out = time_reversal_control(ts, cfg, ControlsConfig(time_reversal=True))
-    assert out is not None
-    assert out.values.shape[:2] == (4, 4)
-    assert out.provenance.method == "trgc"
+    assert time_reversal_controls(ts, cfg, ControlsConfig(time_reversal=False), None) == []
+    out = dict(time_reversal_controls(ts, cfg, ControlsConfig(time_reversal=True), None))
+    assert list(out) == ["gcrev", "trgc"]
+    assert out["trgc"].full.values.shape[:2] == (4, 4)
+    assert out["trgc"].full.provenance.method == "trgc"
+    assert out["gcrev"].full.provenance.method == "gc"
 
 
 def test_surrogate_test_of_every_band_shares_the_surrogates(ts):
@@ -141,9 +142,10 @@ def test_masked_data_with_unsupported_method_gets_a_clear_error(ts):
     masked = dataclasses.replace(ts, valid=valid)
     with pytest.raises(ValueError, match="does not support masked data"):
         estimate(masked, "te", _cfg())
-    out = time_reversal_control(masked, _cfg(), ControlsConfig(time_reversal=True))
-    assert out is not None
-    assert out.provenance.details["masks"]["n_valid"] < masked.n_times * masked.n_trials
+    out = dict(time_reversal_controls(masked, _cfg(), ControlsConfig(time_reversal=True), None))
+    for desc in ("gcrev", "trgc"):
+        details = out[desc].full.provenance.details
+        assert details["masks"]["n_valid"] < masked.n_times * masked.n_trials, desc
 
 
 @pytest.mark.parametrize("method", ["mtgc", "imcoh", "psi", "wdtf"])

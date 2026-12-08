@@ -121,10 +121,28 @@ def pipeline_run(bids_tiny: Path, tmp_path_factory: pytest.TempPathFactory) -> P
 
 
 @pytest.fixture(scope="session")
+def pipeline_run_time_reversal(
+    bids_tiny: Path, tmp_path_factory: pytest.TempPathFactory
+) -> PipelineRun:
+    """Run with ``TIME_REVERSAL_CONFIG``: method gc only, time reversal of gc and ssgc, no tests.
+
+    ssgc is configured (``[estimation.ssgc]``) though it runs only in the controls task.
+    Returns a `PipelineRun`; read-only.
+    """
+    from tests.reports._configs import TIME_REVERSAL_CONFIG
+
+    return _run_pipeline(
+        bids_tiny, tmp_path_factory, "time_reversal", TIME_REVERSAL_CONFIG, only_rest=False
+    )
+
+
+@pytest.fixture(scope="session")
 def pipeline_run_with_failure(
     bids_tiny: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> PipelineRun:
     """Like `pipeline_run` with ``FAILURE_CONFIG``: every gc task fails (order 100000).
+
+    The time reversal is off in this run: it would fit gc with the same order and fail too.
 
     Returns a `PipelineRun`; read-only.
     """

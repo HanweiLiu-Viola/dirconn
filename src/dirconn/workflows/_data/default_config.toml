@@ -75,6 +75,7 @@ correction = "fdr_bh"                  # "fdr_bh", "bonferroni" or "none"
 
 [controls]
 time_reversal = true                   # also compute time-reversed controls
+time_reversal_methods = ["gc"]         # gc and/or ssgc: desc-<m>rev and desc-<m>tr (trgc)
 spectral_range_check = true            # check bands against the usable spectral range
 
 [output]

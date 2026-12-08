@@ -14,6 +14,7 @@ from dirconn.stats.significance import _NAMED_SURROGATES
 from dirconn.workflows.config import (
     CORRECTION_METHODS,
     SURROGATES,
+    ControlsConfig,
     DesignConfig,
     EstimationConfig,
     ExcludeEntry,
@@ -66,8 +67,43 @@ def test_unknown_method_is_rejected():
 
 
 def test_params_for_a_method_not_in_methods_is_rejected():
+    # R7: checked by PipelineConfig, which also knows controls.time_reversal_methods
     with pytest.raises(pydantic.ValidationError, match="params"):
-        EstimationConfig(methods=("gc",), params={"rpdc": {"x": 1}})
+        PipelineConfig(estimation=EstimationConfig(methods=("gc",), params={"rpdc": {"x": 1}}))
+
+
+def test_time_reversal_methods_accept_only_supported_methods():
+    assert ControlsConfig().time_reversal_methods == ("gc",)
+    with pytest.raises(pydantic.ValidationError, match="dtf") as exc:
+        ControlsConfig(time_reversal_methods=("dtf",))
+    assert "gc" in str(exc.value) and "ssgc" in str(exc.value)
+    with pytest.raises(pydantic.ValidationError, match="nope"):
+        ControlsConfig(time_reversal_methods=("nope",))
+    with pytest.raises(pydantic.ValidationError, match="gc"):
+        ControlsConfig(time_reversal_methods=("gc", "gc"))
+    with pytest.raises(pydantic.ValidationError, match="empty"):
+        ControlsConfig(time_reversal=True, time_reversal_methods=())
+    ControlsConfig(time_reversal=False, time_reversal_methods=())
+    assert ControlsConfig(time_reversal_methods=("ssgc", "gc")).time_reversal_methods == (
+        "ssgc",
+        "gc",
+    )
+
+
+def test_params_may_configure_a_time_reversal_method():
+    estimation = EstimationConfig(
+        methods=("gc",), params={"ssgc": {"check_order_stability": False}}
+    )
+    cfg = PipelineConfig(
+        estimation=estimation,
+        controls=ControlsConfig(time_reversal_methods=("gc", "ssgc")),
+    )
+    assert cfg.estimation.params == {"ssgc": {"check_order_stability": False}}
+    with pytest.raises(pydantic.ValidationError, match="not in methods"):
+        PipelineConfig(
+            estimation=estimation,
+            controls=ControlsConfig(time_reversal=False, time_reversal_methods=("gc", "ssgc")),
+        )
 
 
 def test_band_above_nyquist_is_rejected():

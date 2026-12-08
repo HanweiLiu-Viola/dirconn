@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,8 @@ import pandas as pd
 from dirconn.data.result import Connectivity
 from dirconn.io.derivatives import read_edges
 from dirconn.io.netcdf import read_connectivity
+from dirconn.methods.registry import REGISTRY
+from dirconn.methods.time_reversal import contrast_desc, reversed_desc
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -40,6 +42,14 @@ __all__ = [
 ]
 
 CONTROL_DESC = "trgc"
+#: ``desc`` values of the time-reversal outputs: ``<m>rev`` and the contrast (``<m>tr``,
+#: ``trgc`` for gc) of every method that supports time reversal.
+TIME_REVERSAL_DESCS = frozenset(
+    desc
+    for name, cls in REGISTRY.items()
+    if cls.info.supports_time_reversal
+    for desc in (reversed_desc(name), contrast_desc(name))
+)
 _SIDECAR_SUFFIX = "_conn.json"
 
 
@@ -114,11 +124,15 @@ class UnitOutputs:
     figures_dir : Path
         ``<unit dir>/figures``.
     methods : dict of str to MethodOutput
-        Results by method; the ``trgc`` control is not included.
+        Results by method; the time-reversal outputs (``trgc`` included) are not.
     control : MethodOutput or None
         The ``desc-trgc`` result.
     diagnostics : dict or None
         Parsed ``<label>_diagnostics.json`` (``order_selection`` is ``None`` for a fixed order).
+    time_reversal : dict of str to MethodOutput
+        The time-reversal outputs by ``desc`` (`TIME_REVERSAL_DESCS`): the fits on the
+        time-reversed record (``gcrev``, ``ssgcrev``) and the contrasts (``trgc``, ``ssgctr``).
+        ``trgc`` is also the ``control``.
     """
 
     label: str
@@ -128,6 +142,7 @@ class UnitOutputs:
     methods: dict[str, MethodOutput]
     control: MethodOutput | None
     diagnostics: dict[str, Any] | None
+    time_reversal: dict[str, MethodOutput] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -265,9 +280,10 @@ def _collect_units(root: Path, subject: str) -> tuple[UnitOutputs, ...]:
                 entities=_parse_label(label),
                 datatype=directory.name,
                 figures_dir=figures,
-                methods={d: o for d, o in outputs.items() if d != CONTROL_DESC},
+                methods={d: o for d, o in outputs.items() if d not in TIME_REVERSAL_DESCS},
                 control=outputs.get(CONTROL_DESC),
                 diagnostics=_read_json(figures / f"{label}_diagnostics.json"),
+                time_reversal={d: o for d, o in outputs.items() if d in TIME_REVERSAL_DESCS},
             )
         )
     return tuple(sorted(units, key=lambda u: u.label))
