@@ -10,8 +10,8 @@ estimates directed connectivity with the configured methods, tests it, runs the 
 derivatives dataset to ``OUTPUT_DIR/dirconn`` (see :doc:`outputs`). What is computed is set by a TOML
 file (see :doc:`configuration`); the command line selects the inputs and the resources.
 
-Only the participant level exists in dirconn 0.2.0; the group level arrives in dirconn 0.3.0 (until
-then it stops with exit code 2 and the message "available in dirconn 0.3.0"). After every participant
+Only the participant level exists so far; the group level is planned for dirconn 0.3.0 (until then
+it stops with exit code 2 and the message "available in dirconn 0.3.0"). After every participant
 run the command writes a report page ``sub-XX.html`` for each subject of the run and the methods
 boilerplate ``logs/CITATION.*`` into the output dataset (see :doc:`report`). ``--reports-only`` and
 ``--boilerplate-only`` write them again from existing outputs without computing anything.
@@ -155,7 +155,7 @@ Resources
 ``--mem-mb N``
    Memory limit in MB. It is recorded in ``provenance.json``; nothing enforces it.
 ``--resource-monitor``
-   Not implemented in dirconn 0.2.0: a warning is printed and the option is ignored.
+   Not implemented: a warning is printed and the option is ignored.
 
 Other options
 -------------
@@ -356,8 +356,10 @@ the controls task ``desc-gcrev``, ``desc-trgc``, ``desc-ssgcrev`` and ``desc-ssg
 is skipped.
 
 With a design, inputs can be selected by subject and session only (see `Selecting the inputs`_),
-a per-method ``order`` is refused, and a subject whose recordings cannot be read makes the run end
-with exit code 1.
+a per-method ``order`` is refused, methods without mask support (``imcoh``, ``mtgc``, ``psi``,
+``te``, ``pcmci``, ``adtf``, ``tpdc``, ``wdtf``) are refused because a pooled series always carries
+a mask, and a subject whose recordings cannot be read makes the run end with exit code 1 (its
+report lists the failed plan in the Errors section, see :doc:`report`).
 
 Limitations
 ~~~~~~~~~~~
