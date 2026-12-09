@@ -11,8 +11,9 @@ The metrics that use networkx (betweenness, modularity) need ``pip install dirco
 """
 
 from dirconn.graph.core import Graph
-from dirconn.graph.exceptions import GraphInputError, GraphMetricError
+from dirconn.graph.exceptions import GraphInputError, GraphMetricError, NullModelError
 from dirconn.graph.metrics import MetricSpec, graph_metrics, list_metrics, node_metrics
+from dirconn.graph.nulls import NullReplicate, null_replicate, null_rng
 from dirconn.graph.threshold import density_grid, threshold
 
 __all__ = [
@@ -20,9 +21,13 @@ __all__ = [
     "GraphInputError",
     "GraphMetricError",
     "MetricSpec",
+    "NullModelError",
+    "NullReplicate",
     "density_grid",
     "graph_metrics",
     "list_metrics",
     "node_metrics",
+    "null_replicate",
+    "null_rng",
     "threshold",
 ]
