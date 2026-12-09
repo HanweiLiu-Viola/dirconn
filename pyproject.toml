@@ -73,7 +73,7 @@ packages = ["src/dirconn"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not sample_data and not gpu and not docker and not wheel'"
+addopts = "-ra --strict-markers -m 'not sample_data and not gpu and not docker and not wheel and not slow'"
 filterwarnings = [
     "error::RuntimeWarning",
     # Benign ABI notice emitted by Cython extensions (netCDF4) built against an older numpy.
@@ -87,6 +87,7 @@ markers = [
     "gpu: needs torch with a CUDA device; never run by default (run with -m gpu)",
     "docker: needs a local Docker daemon and the built image; never run by default (run with -m docker)",
     "wheel: installs the built wheel into a clean virtual environment (needs the network); never run by default (run with -m wheel)",
+    "slow: slow acceptance tests (graph null model and calibration smoke test); skipped by default, run in one CI job (run with -m slow)",
 ]
 
 [tool.ruff]
