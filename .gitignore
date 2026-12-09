@@ -38,3 +38,5 @@ validation/results/*
 !validation/results/asymptotic_calibration.jsonl
 !validation/results/leakage_adjacent_controls.jsonl
 !validation/results/leakage_pairs_controls.jsonl
+# stage G2 of dirconn.graph: one record per observed graph of the Type I calibration
+!validation/results/graph_calibration.jsonl
