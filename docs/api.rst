@@ -178,6 +178,37 @@ several results side by side, a grouping of the nodes, or the cortical surface.
    region_values
    dominant_networks
 
+Graph analysis
+--------------
+
+Graph metrics of functional or structural connectivity matrices (``pip install dirconn[graph]``;
+see :doc:`decisions/0008-graph-analysis` and the :doc:`glossary`). These names are importable from
+``dirconn.graph``, and :func:`~dirconn.io.connectome.read_connectome` from ``dirconn.io.connectome``.
+
+.. currentmodule:: dirconn.graph
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   Graph
+   threshold
+   density_grid
+   graph_metrics
+   node_metrics
+   list_metrics
+   MetricSpec
+   GraphInputError
+   GraphMetricError
+
+.. currentmodule:: dirconn
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   io.connectome.read_connectome
+
 Files and data
 --------------
 
@@ -212,8 +243,8 @@ Modules the tutorials use
 Modules
 -------
 
-The package is split into eight subpackages of ``dirconn`` (see
-:doc:`decisions/0002-package-layout`). The old top-level module paths (such as ``dirconn.granger``
+The package is split into nine subpackages of ``dirconn``: the eight of
+:doc:`decisions/0002-package-layout` and ``graph`` (:doc:`decisions/0008-graph-analysis`). The old top-level module paths (such as ``dirconn.granger``
 or ``dirconn.plotting``) are deprecated shims that warn on import and are removed in dirconn 0.4.0.
 
 .. currentmodule:: dirconn
@@ -229,3 +260,4 @@ or ``dirconn.plotting``) are deprecated shims that warn on import and are remove
    simulation
    validation
    viz
+   graph
