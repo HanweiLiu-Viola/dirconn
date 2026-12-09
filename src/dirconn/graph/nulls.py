@@ -47,15 +47,15 @@ class NullReplicate:
     acceptance_rate : float
         ``successful / attempted``; NaN if ``attempted`` is 0.
     overlap_observed : float
-        Number of edges that the replicate shares with the input graph, divided by the number
-        of edges of the input graph; NaN if the input graph has no edges.
+        Edge overlap: the number of edges that the replicate shares with the input graph,
+        divided by the number of edges of the input graph; NaN if the input graph has no edges.
     strength_mre_in : float
         Mean relative error of the in-strengths over the nodes with an in-strength more than 0
         in the input graph. NaN for a binary graph. For an undirected graph it is the error of
         the strengths, and it equals ``strength_mre_out``.
     strength_mre_out : float
-        The same for the out-strengths. It is 0 for a directed graph: the weight of an edge
-        follows its source node.
+        The same for the out-strengths. It is 0 (up to floating-point rounding) for a directed
+        graph: the weight of an edge follows its source node.
     reciprocity : float
         For a directed graph, the number of edges ``i -> j`` for which ``j -> i`` is also an
         edge, divided by the number of edges. NaN for an undirected graph or a graph without

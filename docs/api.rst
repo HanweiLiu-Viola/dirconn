@@ -181,8 +181,9 @@ several results side by side, a grouping of the nodes, or the cortical surface.
 Graph analysis
 --------------
 
-Graph metrics of functional or structural connectivity matrices (``pip install dirconn[graph]``;
-see :doc:`decisions/0008-graph-analysis` and the :doc:`glossary`). These names are importable from
+Graph metrics of functional or structural connectivity matrices, and tests of graph-level metrics
+against a degree-preserving null model (``pip install dirconn[graph]``; see
+:doc:`decisions/0008-graph-analysis`, the :doc:`glossary` and :doc:`graph_validation`). These names are importable from
 ``dirconn.graph``, and :func:`~dirconn.io.connectome.read_connectome` from ``dirconn.io.connectome``.
 
 .. currentmodule:: dirconn.graph
@@ -198,8 +199,14 @@ see :doc:`decisions/0008-graph-analysis` and the :doc:`glossary`). These names a
    node_metrics
    list_metrics
    MetricSpec
+   graph_test
+   GraphTestResult
+   null_replicate
+   null_rng
+   NullReplicate
    GraphInputError
    GraphMetricError
+   NullModelError
 
 .. currentmodule:: dirconn
 
