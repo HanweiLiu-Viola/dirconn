@@ -8,7 +8,7 @@ Each observed graph is one unit of work (``dirconn.validation.graph_calibration.
     python tools/run_graph_calibration.py --from-results   # re-render without running
 
 Finished graphs are appended to the records file (default
-``validation/results/graph_calibration.jsonl``) as they come in, so an interrupted run resumes
+``validation/graph/graph_calibration.jsonl``) as they come in, so an interrupted run resumes
 where it stopped. The gate **measures** the time of one graph of each study alone and the
 parallel efficiency on this machine; the results record the estimate and the actual time.
 """
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tier", choices=("full", "smoke"), default="full")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument(
-        "--records", type=Path, default=ROOT / "validation" / "results" / "graph_calibration.jsonl"
+        "--records", type=Path, default=ROOT / "validation" / "graph" / "graph_calibration.jsonl"
     )
     parser.add_argument(
         "--results", type=Path, default=ROOT / "docs" / "graph_calibration_results.json"
