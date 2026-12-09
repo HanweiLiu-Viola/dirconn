@@ -57,7 +57,8 @@ small region-level networks (chain, common driver, collider, feedback loop, zero
 driver, observation noise); :doc:`benchmark` describes the benchmark through the head models of the
 MNE ``sample`` subject, and :doc:`benchmark_results` states what the results do and do not show,
 followed by tables generated from the saved results. :doc:`timevarying` and
-:doc:`nonstationary_validation` do the same for the time-varying methods.
+:doc:`nonstationary_validation` do the same for the time-varying methods. :doc:`graph_validation`
+gives the Type I calibration of the graph tests.
 
 .. toctree::
    :hidden:
@@ -87,6 +88,7 @@ followed by tables generated from the saved results. :doc:`timevarying` and
    timevarying
    method_validation
    nonstationary_validation
+   graph_validation
    benchmark
    Benchmark conclusions and results <benchmark_results>
    decisions/0001-bids-roi-layout
