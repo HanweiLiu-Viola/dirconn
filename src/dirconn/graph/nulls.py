@@ -271,12 +271,54 @@ def null_rng(seed: int, replicate: int, density: float) -> np.random.Generator:
 
 
 def pilot_rng(seed: int, level: int, index: int, density: float) -> np.random.Generator:
-    """Return the generator of pilot replicate ``index`` at swap level ``level`` and a density.
+    """Return the random generator of one pilot replicate at one swap level and one density.
 
-    The spawn key is ``(PILOT_KEY, level, index, round(density * 10**6))``. It uses the value of
-    the level, not its position, so adding or removing a level does not change the others.
+    Parameters
+    ----------
+    seed : int
+        The ``seed`` of :func:`~dirconn.graph.graph_test`. An integer of 0 or more. No default.
+    level : int
+        The swap level: the value of ``n_swaps_per_edge`` of the pilot replicate (for example
+        10), not its position in the list of levels. No default.
+    index : int
+        The pilot replicate index ``q``, from 0 to 19. No default.
+    density : float
+        The density, in (0, 1]. No default.
+
+    Input constraints
+    -----------------
+    - ``seed``, ``level`` and ``index`` are integers of 0 or more.
+    - ``density`` is in (0, 1].
+
+    Behavior
+    --------
+    - The generator is ``default_rng(SeedSequence(seed, spawn_key=(PILOT_KEY, level, index,
+      round(density * 10**6))))``. The key uses the value of the level, not its position, so
+      adding or removing a level does not change the other levels.
+    - ``graph_test`` uses this generator for the edge swaps of the pilot replicate and then
+      draws the Louvain seed of the replicate from it (``int(rng.integers(2**32))``).
+
+    Returns
+    -------
+    numpy.random.Generator
+        A new generator.
+
+    Raises
+    ------
+    GraphInputError
+        If an argument is not valid.
+
+    Examples
+    --------
+    >>> from dirconn.graph import pilot_rng
+    >>> int(pilot_rng(7, 10, 0, 0.1).integers(1000)) == int(pilot_rng(7, 10, 0, 0.1).integers(1000))
+    True
     """
-    return _stream(check_seed(seed), (PILOT_KEY, int(level), int(index), density_key(density)))
+    seed = check_seed(seed)
+    for name, value in (("level", level), ("index", index)):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 0:
+            raise GraphInputError(f"{name} must be an integer of 0 or more, got {value!r}.")
+    return _stream(seed, (PILOT_KEY, int(level), int(index), density_key(density)))
 
 
 def density_key(density: float) -> int:

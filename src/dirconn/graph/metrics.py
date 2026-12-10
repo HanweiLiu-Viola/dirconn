@@ -146,6 +146,113 @@ def list_metrics() -> tuple[MetricSpec, ...]:
     return tuple(METRICS.values())
 
 
+_SPLIT_OUTPUTS = ("in_degree", "out_degree", "in_strength", "out_strength")
+"""Output names that exist in directed graphs only."""
+
+_TYPED_OUTPUTS = (
+    "clustering",
+    "global_efficiency",
+    "path_length",
+    "betweenness",
+    "modularity",
+    "community",
+)
+"""Output names whose formula depends on the direction and on the weights."""
+
+
+def metric_definition(metric: str, *, directed: bool, weighted: bool) -> str:
+    """Return the key of the formula that a metric output uses on a graph type.
+
+    A metric name in an output of dirconn has one meaning only. The key names the formula of
+    ``docs/decisions/0008-graph-analysis.md`` (rule G3-3). The function does not compute
+    anything.
+
+    Parameters
+    ----------
+    metric : str
+        An output name of :func:`graph_metrics` or :func:`node_metrics`: ``"degree"``,
+        ``"in_degree"``, ``"out_degree"``, ``"strength"``, ``"in_strength"``,
+        ``"out_strength"``, ``"clustering"``, ``"global_efficiency"``, ``"path_length"``,
+        ``"betweenness"``, ``"modularity"``, ``"community"`` or ``"assortativity"``. No default.
+    directed : bool
+        True for a directed graph. No default.
+    weighted : bool
+        True for a weighted graph, False for a binary graph (``Graph.is_binary``). No default.
+
+    Input constraints
+    -----------------
+    - ``degree`` and ``strength`` are outputs of undirected graphs; a directed graph has
+      ``in_*`` and ``out_*`` instead.
+    - ``strength``, ``in_strength`` and ``out_strength`` need a weighted graph.
+    - ``modularity`` and ``community`` need an undirected graph.
+    - ``assortativity`` needs a binary graph.
+
+    Behavior
+    --------
+    - ``degree``, ``in_degree``, ``out_degree``, ``strength``, ``in_strength`` and
+      ``out_strength``: the key is the name. Degree does not use the weights.
+    - ``clustering``: ``clustering_und_bin`` (Watts and Strogatz), ``clustering_und_wei``
+      (Onnela et al. 2005), ``clustering_dir_bin`` and ``clustering_dir_wei`` (Fagiolo 2007,
+      "total"). Weighted formulas divide the weights by the largest weight.
+    - ``assortativity``: ``assortativity_und`` (Newman 2003) or ``assortativity_dir_out_in``
+      (out-degree of the source and in-degree of the target).
+    - The other names: ``<name>_<und|dir>_<bin|wei>``. The settings ``normalize`` and
+      ``length`` of a weighted graph are recorded next to the key, not in it.
+
+    Returns
+    -------
+    str
+        The key. The function modifies nothing.
+
+    Raises
+    ------
+    GraphMetricError
+        If ``metric`` is not an output name, or if it does not exist for the graph type.
+
+    Examples
+    --------
+    >>> from dirconn.graph import metric_definition
+    >>> metric_definition("clustering", directed=True, weighted=False)
+    'clustering_dir_bin'
+    >>> metric_definition("out_degree", directed=True, weighted=True)
+    'out_degree'
+    """
+    directed, weighted = bool(directed), bool(weighted)
+    if metric in _SPLIT_OUTPUTS:
+        if not directed:
+            base = metric.split("_", 1)[1]
+            raise GraphMetricError(
+                f"{metric!r} is an output of directed graphs only. An undirected graph has "
+                f"the output {base!r}."
+            )
+    elif metric in ("degree", "strength"):
+        if directed:
+            raise GraphMetricError(
+                f"A directed graph has no output {metric!r}. Use 'in_{metric}' and 'out_{metric}'."
+            )
+    elif metric == "assortativity":
+        if weighted:
+            raise GraphMetricError(
+                "assortativity is defined for binary graphs only. Threshold with binarize=True."
+            )
+        return "assortativity_dir_out_in" if directed else "assortativity_und"
+    elif metric in _TYPED_OUTPUTS:
+        if directed and metric in ("modularity", "community"):
+            raise GraphMetricError(
+                f"{metric!r} is defined for undirected graphs only, got a directed graph."
+            )
+        return f"{metric}_{'dir' if directed else 'und'}_{'wei' if weighted else 'bin'}"
+    else:
+        names = sorted({*_SPLIT_OUTPUTS, "degree", "strength", "assortativity", *_TYPED_OUTPUTS})
+        raise GraphMetricError(f"{metric!r} is not a metric output. Use one of {names}.")
+    if "strength" in metric and not weighted:
+        raise GraphMetricError(
+            f"{metric!r} needs a weighted graph, got a binary graph. On a binary graph, "
+            "strength equals degree."
+        )
+    return metric
+
+
 def graph_metrics(
     graph: Graph,
     metrics: Sequence[str],
