@@ -15,3 +15,10 @@ class GraphMetricError(ValueError):
 
     The message names the metric, the property that it does not support and an alternative.
     """
+
+
+class NullModelError(ValueError):
+    """A null model is not available, or it does not support the type of the graph.
+
+    The message names the null model, the failed check and an alternative.
+    """
