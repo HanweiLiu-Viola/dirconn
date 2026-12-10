@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 import pandas as pd
@@ -68,8 +68,8 @@ BIDS_DATATYPES: tuple[str, ...] = (
 )
 """Data types of BIDS 1.9.0, the allowed values of ``datatype`` (rule G3-6)."""
 
-NETCDF_ENGINE = "netcdf4"
-NETCDF_FORMAT = "NETCDF4"
+NETCDF_ENGINE: Final = "netcdf4"
+NETCDF_FORMAT: Final = "NETCDF4"
 STAGING_PREFIX = ".dirconn-graph-staging-"
 INPUT_KEYS: tuple[str, ...] = ("matrix", "labels", "lut")
 
