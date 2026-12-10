@@ -6,8 +6,9 @@ The observed graphs are drawn so that every thresholded graph is a draw from the
   At every density the thresholded graph is a uniform random graph with that number of edges,
   so given its degrees it is a uniform draw from the degree null model.
 - ``"hetero"`` (supplementary, reported only): ``W_ij = a_i * a_j * e_ij`` with ``a_i`` from a
-  Pareto distribution (shape 2) and ``e_ij`` from U(0, 1). The degrees are heterogeneous; the
-  null hypothesis holds only approximately.
+  Pareto distribution (shape 2) and ``e_ij`` from U(0, 1). The degrees are heterogeneous. The
+  thresholded graph has structure that the degree null model removes, so the null hypothesis
+  does not hold (see ``docs/graph_validation.md``).
 
 Each observed graph is one unit of work (:func:`run_one`). :func:`summarize` counts the
 rejections, computes the Clopper–Pearson intervals at the family-wise level of rule T10 and
@@ -172,7 +173,7 @@ def run_one(unit: tuple[Study, int]) -> dict[str, Any]:
     """Run :func:`graph_test` on one observed graph and return a compact record.
 
     The record has the study label, the index, the test seed, the time in seconds, the rows of
-    the table in their order (``metric``, ``density`` (None for the AUC), ``role``, ``p``,
+    the table in their order (``metric``, ``density`` (None for the AUC row), ``role``, ``p``,
     ``p_adj``, ``n_valid``, ``status``), the kinds of warnings issued, and the mixing table
     (status, D1, D2, excess overlap and unmixed fraction for each density).
     """
@@ -274,9 +275,10 @@ def summarize(records: Sequence[Mapping[str, Any]], study: Study) -> dict[str, A
     -------
     dict
         ``study`` (its fields), ``n_records``, ``cells`` (one dict per cell and alpha: ``family``
-        (``"primary"`` or ``"exploratory"``), ``kind`` (``"test"`` or ``"family-wise"``),
-        ``metric``, ``density``, ``alpha``, ``k`` and the fields of :func:`judge`),
-        ``p_histogram`` (counts of the primary p-values in 20 bins of width 0.05),
+        (``"primary"``: the single-density tests; the descriptive AUC rows have no test),
+        ``kind`` (``"test"`` or ``"family-wise"``), ``metric``, ``density``, ``alpha``, ``k`` and
+        the fields of :func:`judge`), ``p_histogram`` (for each metric, counts of its primary
+        p-values over all densities in 20 bins of width 0.05),
         ``warnings`` (fraction of graphs with each kind), ``mixing`` (per density: fraction
         ``"not_converged"`` and ``"degenerate"``, mean D1 at ``L_user`` and ``L_ref``, mean D2,
         mean excess overlap, mean unmixed fraction), ``invalid`` (fraction of graphs with an
@@ -297,7 +299,7 @@ def summarize(records: Sequence[Mapping[str, Any]], study: Study) -> dict[str, A
     p_adj = np.array([[np.nan if v is None else v for v in r["p_adj"]] for r in mine], dtype=float)
     status = np.array([r["status"] for r in mine], dtype=object)
     cells: list[dict[str, Any]] = []
-    for family in ("primary", "exploratory"):
+    for family in ("primary",):
         members = [i for i in range(n_rows) if rows[i][2] == family]
         k = (len(members) + 1) * len(ALPHAS)
         for alpha in ALPHAS:
@@ -327,11 +329,12 @@ def summarize(records: Sequence[Mapping[str, Any]], study: Study) -> dict[str, A
                     **judge(int(any_rejection.sum()), len(mine), alpha, k),
                 }
             )
-    primary = [i for i in range(n_rows) if rows[i][2] == "primary"]
-    histogram = {
-        rows[i][0]: np.histogram(p[~np.isnan(p[:, i]), i], bins=20, range=(0.0, 1.0))[0].tolist()
-        for i in primary
-    }
+    histogram = {}
+    for metric in dict.fromkeys(rows[i][0] for i in range(n_rows)):
+        columns = [i for i in range(n_rows) if rows[i][0] == metric and rows[i][2] == "primary"]
+        values = p[:, columns].ravel()
+        counts = np.histogram(values[~np.isnan(values)], bins=20, range=(0.0, 1.0))[0]
+        histogram[metric] = counts.tolist()
     densities = [d for d in mine[0]["density"] if d is not None]
     densities = sorted(set(densities))
     mixing = []
@@ -478,7 +481,7 @@ def render_report(
         "",
         "- Designs: `iid` (complete graph, independent U(0, 1) weights; decides the result) and "
         "`hetero` (`W_ij = a_i a_j e_ij`, `a_i` Pareto with shape 2, `e_ij` U(0, 1); reported "
-        "only, the null hypothesis holds approximately).",
+        "only; the thresholded graphs have structure that the degree null model removes).",
         f"- Densities: {', '.join(f'{d:g}' for d in density_grid())}; `binarize=True`; "
         "`n_swaps_per_edge=10`; correction `fdr_bh`.",
         f"- Criterion (T10): a cell passes if and only if `L <= alpha` or "
@@ -488,6 +491,8 @@ def render_report(
         "`insufficient` and are not judged. A family-wise cell counts the graphs with at least "
         "one corrected rejection in the family (under the global null this is the false "
         "discovery rate).",
+        "- Tests: one primary test for each metric and density, corrected as one family. The AUC "
+        "rows are descriptive (no p-value), so they are not judged.",
         "",
         "| Study | Nodes | Graphs (M) | Replicates (R) | Mean time per graph |",
         "|---|---|---|---|---|",
@@ -538,10 +543,10 @@ def _where(cell: Mapping[str, Any]) -> str:
 
 def _study_lines(s: Mapping[str, Any]) -> list[str]:
     out = [f"## {s['label']}", ""]
-    for family in ("primary", "exploratory"):
+    for family in ("primary",):
         cells = [c for c in s["cells"] if c["family"] == family]
         k = cells[0]["k"]
-        title = "Primary tests (AUC)" if family == "primary" else "Exploratory tests (one density)"
+        title = "Primary tests (one density)"
         out += [
             f"### {title}",
             "",
@@ -559,8 +564,9 @@ def _study_lines(s: Mapping[str, Any]) -> list[str]:
     out += [
         "### Primary p-values",
         "",
-        "Counts in 20 bins of width 0.05 (from 0 to 1). Under the null hypothesis the counts are "
-        "about equal; with ties counted on both sides the last bins hold more.",
+        "Counts of the p-values of each metric over all densities, in 20 bins of width 0.05 "
+        "(from 0 to 1). Under the null hypothesis the counts are about equal; with ties counted "
+        "on both sides the last bins hold more.",
         "",
         "| Metric | Counts |",
         "|---|---|",

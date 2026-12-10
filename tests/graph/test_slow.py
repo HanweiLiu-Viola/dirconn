@@ -104,14 +104,19 @@ def test_the_power_design_passes_the_input_checks_without_ties():
 
 
 @pytest.mark.slow
-def test_clustering_auc_detects_a_watts_strogatz_graph():
-    """Acceptance test 6.9.7: rejection rate of the clustering AUC test >= 0.95 over 20 seeds."""
+def test_clustering_tests_detect_a_watts_strogatz_graph():
+    """Acceptance test 6.9.7: rejection rate >= 0.95 over 20 seeds.
+
+    A graph is rejected if at least one primary clustering test (one per density, FDR over the
+    densities) has ``p_adj <= 0.05``.
+    """
     rejected = 0
     for seed in range(POWER_SEEDS):
         g = watts_strogatz_weighted(60, 6, 0.1, seed)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DirconnWarning)
             res = graph_test(g, ["clustering"], n_null=POWER_N_NULL, seed=seed)
-        auc = res.table[res.table["role"] == "primary"].iloc[0]
-        rejected += bool(auc["p"] <= 0.05)
+        primary = res.table[res.table["role"] == "primary"]
+        rejected += bool((primary["p_adj"] <= 0.05).any())
+    print(f"power: {rejected} of {POWER_SEEDS} graphs rejected")
     assert rejected / POWER_SEEDS >= 0.95, f"{rejected} of {POWER_SEEDS} rejected"

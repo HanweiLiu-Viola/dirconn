@@ -1,9 +1,10 @@
 """Statistical tests of graph-level metrics against a null model.
 
 :func:`graph_test` compares the metrics of a graph with the metrics of null replicates: one
-primary test of the area under the density curve (AUC) for each metric, and exploratory tests at
-each density. The rules are T1 to T9 of ``docs/decisions/0008-graph-analysis.md``; the terms are
-defined in ``docs/glossary.md``.
+primary test for each metric and density, corrected as one family. The area under the density
+curve (AUC) of each metric is descriptive only: it has no p-value, because the product null does
+not give a calibrated AUC test (``docs/graph_validation.md``). The rules are T1 to T10 of
+``docs/decisions/0008-graph-analysis.md``; the terms are defined in ``docs/glossary.md``.
 """
 
 from __future__ import annotations
@@ -117,19 +118,24 @@ class GraphTestResult:
     Attributes
     ----------
     table : pandas.DataFrame
-        One row for each test. Columns: ``metric``, ``density`` (NaN for the AUC test),
-        ``null``, ``role`` (``"primary"`` for the AUC test, ``"exploratory"`` for a
-        single-density test), ``observed``, ``null_mean``, ``null_sd`` (ddof 1), ``z``, ``p``,
-        ``p_adj`` (corrected in the family of the row), ``p_min`` (``1 / (n_valid + 1)``, the
-        smallest p-value that the row can have), ``n_valid`` (valid replicates) and ``status``
-        (``"ok"`` or ``"invalid:<reason>"``). Sorted by ``metric`` and then ``density``; the AUC
-        row of a metric is its last row.
+        One row for each metric and density, and one AUC row for each metric. Columns:
+        ``metric``, ``density`` (NaN for the AUC row), ``null``, ``role`` (``"primary"`` for a
+        single-density test, ``"descriptive"`` for the AUC row), ``observed``, ``null_mean``,
+        ``null_sd`` (ddof 1), ``z``, ``p``, ``p_adj`` (corrected over all primary rows),
+        ``p_min`` (``1 / (n_valid + 1)``, the smallest p-value that the row can have),
+        ``n_valid`` (valid replicates) and ``status`` (``"ok"`` or ``"invalid:<reason>"``). The
+        AUC row has the observed AUC and the mean of :attr:`null_auc` only: ``null_sd``, ``z``,
+        ``p``, ``p_adj`` and ``p_min`` are NaN. Sorted by ``metric`` and then ``density``; the
+        AUC row of a metric is its last row.
     null_values : xarray.DataArray
         Metric values of the main replicates, dims ``(metric, density, replicate)``. An invalid
         value is NaN.
     null_auc : xarray.DataArray
         AUC of the main replicates, dims ``(metric, replicate)``. NaN if the replicate is invalid
-        at one or more densities.
+        at one or more densities. The densities of a replicate are independent (product null),
+        but the observed graphs at the densities are nested, so the spread of this distribution
+        is smaller than the spread of the observed AUC under the null hypothesis. Do not use it
+        to test the observed AUC.
     diagnostics : pandas.DataFrame
         One row for each replicate and density, pilot and main (column ``stage``: ``"pilot"`` or
         ``"null"``), with the columns of :data:`DIAGNOSTIC_COLUMNS`. Pilot rows also have one
@@ -186,7 +192,7 @@ def graph_test(
     alternative : {"two-sided", "greater", "less"}
         Direction of the test. Default ``"two-sided"``.
     correction : {"fdr_bh", "bonferroni", "none"}
-        Multiple-comparison correction of each family. Default ``"fdr_bh"``.
+        Multiple-comparison correction over all primary rows. Default ``"fdr_bh"``.
     alpha : float
         Significance level of the resolution check. Default 0.05.
     n_swaps_per_edge : int
@@ -221,18 +227,18 @@ def graph_test(
       same generator. The densities are independent (product null).
     - Mixing diagnostics D1, D2 and D3 (rule T4) find poor mixing; they do not show that the
       chain has converged.
-    - AUC: trapezoidal integral over the density grid. Only replicates that are valid at every
-      density are in the AUC null distribution.
+    - AUC: trapezoidal integral over the density grid, descriptive only (no p-value). Only
+      replicates that are valid at every density are in :attr:`GraphTestResult.null_auc`.
     - p-values: ``p_greater = (1 + #{T_r >= T_obs}) / (1 + R)``, ``p_less`` likewise, two-sided
       ``min(1, 2 * min(p_greater, p_less))``; ties count on both sides. ``R`` is ``n_valid``.
       ``z`` uses the standard deviation with ddof 1 and is NaN if it is 0.
-    - Families: the AUC tests are the primary family; the single-density tests are the
-      exploratory family. Each is corrected on its own. Rows with an invalid observed value
-      have ``p = NaN`` and are not in a family.
+    - Family: the single-density tests of all metrics are one family, corrected with
+      ``correction``. Rows with an invalid observed value have ``p = NaN`` and are not in the
+      family.
     - Warnings (:class:`~dirconn.DirconnWarning`, at most one of each kind): ties at the cut of a
       density, densities that are degenerate or not converged, more than 5 % unmixed
-      replicates, ``n_valid / n_null < 0.95``, and rows whose ``p_min`` is more than ``alpha``
-      divided by the number of valid p-values of the family.
+      replicates, primary rows with ``n_valid / n_null < 0.95``, and primary rows whose
+      ``p_min`` is more than ``alpha`` divided by the number of valid p-values of the family.
     - ``graph`` is not modified. The same arguments give the same result.
 
     Returns
@@ -393,7 +399,7 @@ def graph_test(
                     name,
                     d,
                     null,
-                    "exploratory",
+                    "primary",
                     observed[i, j],
                     str(observed_status[i, j]),
                     null_values[i, j],
@@ -407,29 +413,27 @@ def graph_test(
             obs_auc, auc_status = math.nan, invalid[0]
         else:
             obs_auc, auc_status = float(_trapezoid(observed[i][:, None], x)[0]), "ok"
-        rows.append(
-            _test_row(
-                name, math.nan, null, "primary", obs_auc, auc_status, null_auc[i], alternative
-            )
-        )
+        rows.append(_auc_row(name, null, obs_auc, auc_status, null_auc[i]))
     table = pd.DataFrame(rows, columns=list(TABLE_COLUMNS))
-    resolution: list[str] = []
-    for role in ("primary", "exploratory"):
-        members = table["role"] == role
-        table.loc[members, "p_adj"] = adjust_pvalues(
-            table.loc[members, "p"].to_numpy(dtype=float), correction
-        )
-        valid = members & table["p"].notna()
-        m = int(valid.sum())
-        if m:
-            low = valid & (table["p_min"] > alpha / m)
-            resolution += [_row_label(row) for _, row in table[low].iterrows()]
+    members = table["role"] == "primary"
+    table.loc[members, "p_adj"] = adjust_pvalues(
+        table.loc[members, "p"].to_numpy(dtype=float), correction
+    )
+    valid = members & table["p"].notna()
+    m = int(valid.sum())
+    resolution = (
+        [_row_label(row) for _, row in table[valid & (table["p_min"] > alpha / m)].iterrows()]
+        if m
+        else []
+    )
     table = table.sort_values(["metric", "density"], na_position="last", kind="stable")
     table = table.reset_index(drop=True)
     few_valid = [
         _row_label(row)
         for _, row in table.iterrows()
-        if row["status"] == "ok" and row["n_valid"] / n_null < VALID_FRACTION
+        if row["role"] == "primary"
+        and row["status"] == "ok"
+        and row["n_valid"] / n_null < VALID_FRACTION
     ]
 
     _warn_all(
@@ -744,6 +748,30 @@ def _test_row(
         "p_adj": math.nan,
         "p_min": 1.0 / (n_valid + 1),
         "n_valid": n_valid,
+        "status": status,
+    }
+
+
+def _auc_row(
+    metric: str, null: str, observed: float, status: str, null_auc: np.ndarray
+) -> dict[str, Any]:
+    """Return the descriptive AUC row: observed AUC and null mean, no test."""
+    valid = null_auc[~np.isnan(null_auc)]
+    if status == "ok" and valid.size == 0:
+        status = "invalid:no_valid_null"
+    return {
+        "metric": metric,
+        "density": math.nan,
+        "null": null,
+        "role": "descriptive",
+        "observed": observed,
+        "null_mean": float(np.mean(valid)) if valid.size else math.nan,
+        "null_sd": math.nan,
+        "z": math.nan,
+        "p": math.nan,
+        "p_adj": math.nan,
+        "p_min": math.nan,
+        "n_valid": int(valid.size),
         "status": status,
     }
 

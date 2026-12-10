@@ -24,7 +24,7 @@
    "networkx": "3.7",
    "dirconn": "0.3.0.dev0"
   },
-  "passes": false
+  "passes": true
  },
  "summaries": [
   {
@@ -57,186 +57,6 @@
      "family": "primary",
      "kind": "test",
      "metric": "assortativity",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 118,
-     "n": 500,
-     "rate": 0.236,
-     "lower": 0.18392885315012708,
-     "upper": 0.29432229558934037,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 98,
-     "n": 500,
-     "rate": 0.196,
-     "lower": 0.1479155050369747,
-     "upper": 0.2512941924089103,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 48,
-     "n": 500,
-     "rate": 0.096,
-     "lower": 0.06210602323567805,
-     "upper": 0.13955399643015,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "modularity",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 74,
-     "n": 500,
-     "rate": 0.148,
-     "lower": 0.10580326946552202,
-     "upper": 0.19856842878060413,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.9958333333333333,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 119,
-     "n": 500,
-     "rate": 0.238,
-     "lower": 0.18574804804209055,
-     "upper": 0.29645533190774115,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "assortativity",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 53,
-     "n": 500,
-     "rate": 0.106,
-     "lower": 0.07030500239873148,
-     "upper": 0.1511033519341078,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 40,
-     "n": 500,
-     "rate": 0.08,
-     "lower": 0.04925435887923273,
-     "upper": 0.1208146188474987,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 18,
-     "n": 500,
-     "rate": 0.036,
-     "lower": 0.0165568020306923,
-     "upper": 0.06672536125725634,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "modularity",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 19,
-     "n": 500,
-     "rate": 0.038,
-     "lower": 0.01791197668295422,
-     "upper": 0.06930929159303277,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.9958333333333333,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 49,
-     "n": 500,
-     "rate": 0.098,
-     "lower": 0.06373641757455085,
-     "upper": 0.14187306189332852,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "exploratory",
-     "kind": "test",
-     "metric": "assortativity",
      "density": 0.05,
      "alpha": 0.05,
      "k": 62,
@@ -249,7 +69,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -264,7 +84,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -279,7 +99,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -294,7 +114,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -309,7 +129,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -324,7 +144,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -339,7 +159,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -354,7 +174,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -369,7 +189,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -384,7 +204,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -399,7 +219,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -414,7 +234,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -429,7 +249,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -444,7 +264,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -459,7 +279,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -474,7 +294,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -489,7 +309,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -504,7 +324,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.05,
@@ -519,7 +339,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.1,
@@ -534,7 +354,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.15,
@@ -549,7 +369,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.2,
@@ -564,7 +384,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.25,
@@ -579,7 +399,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.3,
@@ -594,7 +414,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -609,7 +429,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -624,7 +444,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -639,7 +459,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -654,7 +474,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -669,7 +489,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -684,7 +504,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -699,7 +519,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.05,
@@ -714,7 +534,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -729,7 +549,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -744,7 +564,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -759,7 +579,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -774,7 +594,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -789,7 +609,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -804,7 +624,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -819,7 +639,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -834,7 +654,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -849,7 +669,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -864,7 +684,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -879,7 +699,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -894,7 +714,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -909,7 +729,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -924,7 +744,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -939,7 +759,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -954,7 +774,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -969,7 +789,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.05,
@@ -984,7 +804,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.1,
@@ -999,7 +819,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.15,
@@ -1014,7 +834,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.2,
@@ -1029,7 +849,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.25,
@@ -1044,7 +864,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.3,
@@ -1059,7 +879,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -1074,7 +894,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -1089,7 +909,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -1104,7 +924,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -1119,7 +939,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -1134,7 +954,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -1149,7 +969,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -1166,114 +986,114 @@
    ],
    "p_histogram": {
     "assortativity": [
+     134,
+     176,
+     164,
+     142,
+     154,
+     144,
+     162,
      116,
-     48,
-     21,
-     20,
-     16,
-     26,
-     25,
-     20,
-     22,
-     19,
-     24,
-     14,
-     14,
-     17,
-     20,
-     15,
-     18,
-     9,
-     14,
-     22
+     145,
+     147,
+     152,
+     164,
+     157,
+     150,
+     121,
+     140,
+     169,
+     133,
+     153,
+     177
     ],
     "clustering": [
-     97,
-     32,
-     42,
-     24,
-     23,
-     23,
-     23,
-     20,
-     24,
-     31,
-     17,
-     15,
-     19,
-     17,
-     17,
-     16,
-     21,
-     11,
-     17,
-     11
+     136,
+     139,
+     145,
+     127,
+     136,
+     157,
+     112,
+     123,
+     141,
+     134,
+     156,
+     147,
+     126,
+     127,
+     125,
+     131,
+     130,
+     137,
+     158,
+     413
     ],
     "global_efficiency": [
-     46,
-     33,
-     34,
-     34,
-     32,
-     23,
-     20,
-     25,
-     20,
-     23,
-     17,
-     24,
-     28,
-     24,
-     20,
-     22,
-     16,
-     16,
-     20,
-     23
+     137,
+     156,
+     162,
+     143,
+     152,
+     175,
+     137,
+     147,
+     153,
+     144,
+     135,
+     149,
+     125,
+     133,
+     145,
+     141,
+     165,
+     142,
+     153,
+     206
     ],
     "modularity": [
-     70,
-     36,
-     32,
-     33,
-     32,
-     23,
-     18,
-     23,
-     20,
-     20,
-     20,
-     26,
-     11,
-     28,
-     19,
-     15,
-     19,
-     19,
-     21,
-     15
+     133,
+     147,
+     142,
+     156,
+     145,
+     145,
+     158,
+     144,
+     151,
+     148,
+     156,
+     161,
+     162,
+     158,
+     141,
+     130,
+     152,
+     161,
+     138,
+     172
     ],
     "path_length": [
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0
+     84,
+     105,
+     89,
+     91,
+     82,
+     110,
+     106,
+     86,
+     90,
+     93,
+     95,
+     79,
+     86,
+     94,
+     86,
+     93,
+     96,
+     104,
+     96,
+     207
     ]
    },
    "warnings": {
@@ -1292,17 +1112,17 @@
      "d1_user": 0.135936363636,
      "d1_ref": 0.134713636356,
      "d2_ref": 0.13447224879800002,
-     "excess_overlap": 0.001464114828,
-     "unmixed_fraction": 0.22512312289800002
+     "excess_overlap": 0.0014641148280000002,
+     "unmixed_fraction": 0.225123122898
     },
     {
      "density": 0.1,
      "not_converged": 0.214,
      "degenerate": 0.0,
-     "d1_user": 0.168509090936,
+     "d1_user": 0.16850909093599997,
      "d1_ref": 0.168663636354,
      "d2_ref": 0.167895933006,
-     "excess_overlap": 0.000613157894,
+     "excess_overlap": 0.0006131578940000001,
      "unmixed_fraction": 0.16615815799199998
     },
     {
@@ -1311,18 +1131,18 @@
      "degenerate": 0.0,
      "d1_user": 0.210041538432,
      "d1_ref": 0.209895384606,
-     "d2_ref": 0.21006704454000003,
-     "excess_overlap": -2.550608e-05,
+     "d2_ref": 0.21006704453999997,
+     "excess_overlap": -2.5506080000000042e-05,
      "unmixed_fraction": 0.137151151014
     },
     {
      "density": 0.2,
      "not_converged": 0.124,
      "degenerate": 0.0,
-     "d1_user": 0.256171264364,
+     "d1_user": 0.25617126436399995,
      "d1_ref": 0.256083908052,
      "d2_ref": 0.255553297056,
-     "excess_overlap": 0.0006179673620000002,
+     "excess_overlap": 0.000617967362,
      "unmixed_fraction": 0.108690690582
     },
     {
@@ -1330,17 +1150,17 @@
      "not_converged": 0.086,
      "degenerate": 0.0,
      "d1_user": 0.30240091745000003,
-     "d1_ref": 0.302822935766,
-     "d2_ref": 0.30278406567599997,
-     "excess_overlap": -0.00038314825199999985,
+     "d1_ref": 0.30282293576600006,
+     "d2_ref": 0.302784065676,
+     "excess_overlap": -0.00038314825199999995,
      "unmixed_fraction": 0.090504504414
     },
     {
      "density": 0.3,
      "not_converged": 0.064,
      "degenerate": 0.0,
-     "d1_user": 0.348577099248,
-     "d1_ref": 0.34839465649199997,
+     "d1_user": 0.34857709924799996,
+     "d1_ref": 0.348394656492,
      "d2_ref": 0.348503816782,
      "excess_overlap": 7.328243000000009e-05,
      "unmixed_fraction": 0.073089089016
@@ -1557,156 +1377,6 @@
      "family": "primary",
      "kind": "test",
      "metric": "assortativity",
-     "density": null,
-     "alpha": 0.05,
-     "k": 10,
-     "x": 107,
-     "n": 500,
-     "rate": 0.214,
-     "lower": 0.16496168453727353,
-     "upper": 0.26956339021160025,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.05,
-     "k": 10,
-     "x": 102,
-     "n": 500,
-     "rate": 0.204,
-     "lower": 0.15596684965478352,
-     "upper": 0.25878926148701603,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.05,
-     "k": 10,
-     "x": 46,
-     "n": 500,
-     "rate": 0.092,
-     "lower": 0.05943105028908434,
-     "upper": 0.13396907136763223,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.05,
-     "k": 10,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.995,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.05,
-     "k": 10,
-     "x": 123,
-     "n": 500,
-     "rate": 0.246,
-     "lower": 0.19403838183711608,
-     "upper": 0.30374993407401096,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "assortativity",
-     "density": null,
-     "alpha": 0.01,
-     "k": 10,
-     "x": 52,
-     "n": 500,
-     "rate": 0.104,
-     "lower": 0.06927305348657016,
-     "upper": 0.14783491805601776,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.01,
-     "k": 10,
-     "x": 36,
-     "n": 500,
-     "rate": 0.072,
-     "lower": 0.043460192112610686,
-     "upper": 0.11043776027535887,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.01,
-     "k": 10,
-     "x": 16,
-     "n": 500,
-     "rate": 0.032,
-     "lower": 0.014169134418569965,
-     "upper": 0.06082219099816215,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.01,
-     "k": 10,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.995,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.01,
-     "k": 10,
-     "x": 47,
-     "n": 500,
-     "rate": 0.094,
-     "lower": 0.06105932418770333,
-     "upper": 0.1362918276685532,
-     "confidence": 0.995,
-     "verdict": "fail"
-    },
-    {
-     "family": "exploratory",
-     "kind": "test",
-     "metric": "assortativity",
      "density": 0.05,
      "alpha": 0.05,
      "k": 50,
@@ -1719,7 +1389,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -1734,7 +1404,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -1749,7 +1419,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -1764,7 +1434,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -1779,7 +1449,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -1794,7 +1464,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -1809,7 +1479,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -1824,7 +1494,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -1839,7 +1509,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -1854,7 +1524,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -1869,7 +1539,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -1884,7 +1554,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -1899,7 +1569,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -1914,7 +1584,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -1929,7 +1599,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -1944,7 +1614,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -1959,7 +1629,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -1974,7 +1644,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -1989,7 +1659,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -2004,7 +1674,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -2019,7 +1689,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -2034,7 +1704,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -2049,7 +1719,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -2064,7 +1734,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -2079,7 +1749,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.05,
@@ -2094,7 +1764,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -2109,7 +1779,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -2124,7 +1794,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -2139,7 +1809,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -2154,7 +1824,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -2169,7 +1839,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -2184,7 +1854,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -2199,7 +1869,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -2214,7 +1884,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -2229,7 +1899,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -2244,7 +1914,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -2259,7 +1929,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -2274,7 +1944,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -2289,7 +1959,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -2304,7 +1974,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -2319,7 +1989,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -2334,7 +2004,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -2349,7 +2019,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -2364,7 +2034,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -2379,7 +2049,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -2394,7 +2064,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -2409,7 +2079,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -2424,7 +2094,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -2439,7 +2109,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -2456,92 +2126,92 @@
    ],
    "p_histogram": {
     "assortativity": [
-     107,
-     46,
-     31,
-     27,
-     28,
-     20,
-     25,
-     17,
-     22,
-     19,
-     19,
-     21,
-     16,
-     11,
-     13,
-     18,
-     21,
-     12,
-     13,
-     14
+     147,
+     138,
+     185,
+     144,
+     158,
+     158,
+     162,
+     127,
+     135,
+     150,
+     172,
+     156,
+     146,
+     157,
+     157,
+     134,
+     156,
+     130,
+     156,
+     132
     ],
     "clustering": [
-     102,
-     41,
-     42,
-     28,
-     28,
-     22,
-     27,
-     13,
-     19,
-     23,
-     8,
-     14,
-     17,
-     21,
-     14,
-     15,
-     24,
-     19,
-     17,
-     6
+     141,
+     130,
+     174,
+     157,
+     150,
+     140,
+     155,
+     142,
+     156,
+     158,
+     153,
+     145,
+     148,
+     160,
+     137,
+     123,
+     151,
+     149,
+     189,
+     142
     ],
     "global_efficiency": [
-     46,
-     30,
-     28,
-     29,
-     28,
-     14,
-     26,
-     24,
-     29,
-     22,
-     25,
-     21,
-     22,
-     22,
-     24,
-     29,
-     20,
-     19,
-     17,
-     25
+     125,
+     141,
+     145,
+     113,
+     140,
+     168,
+     152,
+     148,
+     156,
+     138,
+     160,
+     169,
+     153,
+     158,
+     139,
+     150,
+     142,
+     130,
+     170,
+     203
     ],
     "path_length": [
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0
+     64,
+     75,
+     70,
+     80,
+     81,
+     86,
+     82,
+     88,
+     97,
+     74,
+     100,
+     110,
+     80,
+     101,
+     77,
+     61,
+     103,
+     73,
+     92,
+     176
     ]
    },
    "warnings": {
@@ -2558,9 +2228,9 @@
      "not_converged": 0.22,
      "degenerate": 0.0,
      "d1_user": 0.132615909086,
-     "d1_ref": 0.13192045451399997,
+     "d1_ref": 0.131920454514,
      "d2_ref": 0.132489473664,
-     "excess_overlap": 0.00012643539599999998,
+     "excess_overlap": 0.00012643539600000004,
      "unmixed_fraction": 0.15648648633
     },
     {
@@ -2570,17 +2240,17 @@
      "d1_user": 0.166437931028,
      "d1_ref": 0.166094252858,
      "d2_ref": 0.16646194798,
-     "excess_overlap": -2.4016929999999992e-05,
-     "unmixed_fraction": 0.092566566474
+     "excess_overlap": -2.4016929999999935e-05,
+     "unmixed_fraction": 0.09256656647400001
     },
     {
      "density": 0.15,
      "not_converged": 0.05,
      "degenerate": 0.0,
-     "d1_user": 0.21076183207,
+     "d1_user": 0.21076183207000002,
      "d1_ref": 0.21110381681600002,
      "d2_ref": 0.21081655283200001,
-     "excess_overlap": -5.472077800000004e-05,
+     "excess_overlap": -5.4720777999999986e-05,
      "unmixed_fraction": 0.059101101042
     },
     {
@@ -2588,9 +2258,9 @@
      "not_converged": 0.044,
      "degenerate": 0.0,
      "d1_user": 0.25586954022,
-     "d1_ref": 0.255939655192,
+     "d1_ref": 0.25593965519199996,
      "d2_ref": 0.25574797339399996,
-     "excess_overlap": 0.00012156685399999989,
+     "excess_overlap": 0.00012156685399999994,
      "unmixed_fraction": 0.041573573531999995
     },
     {
@@ -2600,8 +2270,8 @@
      "d1_user": 0.301884403662,
      "d1_ref": 0.301957798182,
      "d2_ref": 0.3018051666,
-     "excess_overlap": 7.923709000000006e-05,
-     "unmixed_fraction": 0.029871871842000002
+     "excess_overlap": 7.923709000000003e-05,
+     "unmixed_fraction": 0.029871871842
     },
     {
      "density": 0.3,
@@ -2609,7 +2279,7 @@
      "degenerate": 0.0,
      "d1_user": 0.346976245206,
      "d1_ref": 0.34758582376200003,
-     "d2_ref": 0.347416656578,
+     "d2_ref": 0.34741665657799997,
      "excess_overlap": -0.00044041136600000004,
      "unmixed_fraction": 0.019347347328
     }
@@ -2757,8 +2427,8 @@
     }
    ],
    "seconds": {
-    "mean": 75.608336,
-    "total": 37804.168
+    "mean": 75.60833600000001,
+    "total": 37804.168000000005
    }
   },
   {
@@ -2791,186 +2461,6 @@
      "family": "primary",
      "kind": "test",
      "metric": "assortativity",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 482,
-     "n": 500,
-     "rate": 0.964,
-     "lower": 0.9332746387427436,
-     "upper": 0.9834431979693077,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 222,
-     "n": 500,
-     "rate": 0.444,
-     "lower": 0.3802964952307576,
-     "upper": 0.5090250660028148,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 334,
-     "n": 500,
-     "rate": 0.668,
-     "lower": 0.6049422001665761,
-     "upper": 0.7270887813497757,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "modularity",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 75,
-     "n": 500,
-     "rate": 0.15,
-     "lower": 0.10752911272837543,
-     "upper": 0.20079379824358531,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.9958333333333333,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.05,
-     "k": 12,
-     "x": 462,
-     "n": 500,
-     "rate": 0.924,
-     "lower": 0.8839282648414839,
-     "upper": 0.9538989495000749,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "assortativity",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 448,
-     "n": 500,
-     "rate": 0.896,
-     "lower": 0.8511975591454901,
-     "upper": 0.9313439511878747,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "clustering",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 152,
-     "n": 500,
-     "rate": 0.304,
-     "lower": 0.2466327691125484,
-     "upper": 0.36600005050592643,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "global_efficiency",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 274,
-     "n": 500,
-     "rate": 0.548,
-     "lower": 0.4829631327341953,
-     "upper": 0.611904138417513,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "modularity",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 33,
-     "n": 500,
-     "rate": 0.066,
-     "lower": 0.038341568860981265,
-     "upper": 0.10409440553613636,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "primary",
-     "kind": "test",
-     "metric": "path_length",
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 0,
-     "n": 0,
-     "rate": null,
-     "lower": null,
-     "upper": null,
-     "confidence": 0.9958333333333333,
-     "verdict": "insufficient"
-    },
-    {
-     "family": "primary",
-     "kind": "family-wise",
-     "metric": null,
-     "density": null,
-     "alpha": 0.01,
-     "k": 12,
-     "x": 402,
-     "n": 500,
-     "rate": 0.804,
-     "lower": 0.7487058075910897,
-     "upper": 0.8520844949630253,
-     "confidence": 0.9958333333333333,
-     "verdict": "fail"
-    },
-    {
-     "family": "exploratory",
-     "kind": "test",
-     "metric": "assortativity",
      "density": 0.05,
      "alpha": 0.05,
      "k": 62,
@@ -2983,7 +2473,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -2998,7 +2488,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -3013,7 +2503,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -3028,7 +2518,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -3043,7 +2533,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -3058,7 +2548,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -3073,7 +2563,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -3088,7 +2578,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -3103,7 +2593,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -3118,7 +2608,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -3133,7 +2623,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -3148,7 +2638,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -3163,7 +2653,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -3178,7 +2668,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -3193,7 +2683,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -3208,7 +2698,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -3223,7 +2713,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -3238,7 +2728,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.05,
@@ -3253,7 +2743,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.1,
@@ -3268,7 +2758,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.15,
@@ -3283,7 +2773,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.2,
@@ -3298,7 +2788,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.25,
@@ -3313,7 +2803,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.3,
@@ -3328,7 +2818,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -3343,7 +2833,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -3358,7 +2848,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -3373,7 +2863,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -3388,7 +2878,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -3403,7 +2893,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -3418,7 +2908,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -3433,7 +2923,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.05,
@@ -3448,7 +2938,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.1,
@@ -3463,7 +2953,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.15,
@@ -3478,7 +2968,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.2,
@@ -3493,7 +2983,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.25,
@@ -3508,7 +2998,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "assortativity",
      "density": 0.3,
@@ -3523,7 +3013,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.05,
@@ -3538,7 +3028,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.1,
@@ -3553,7 +3043,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.15,
@@ -3568,7 +3058,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.2,
@@ -3583,7 +3073,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.25,
@@ -3598,7 +3088,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "clustering",
      "density": 0.3,
@@ -3613,7 +3103,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.05,
@@ -3628,7 +3118,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.1,
@@ -3643,7 +3133,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.15,
@@ -3658,7 +3148,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.2,
@@ -3673,7 +3163,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.25,
@@ -3688,7 +3178,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "global_efficiency",
      "density": 0.3,
@@ -3703,7 +3193,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.05,
@@ -3718,7 +3208,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.1,
@@ -3733,7 +3223,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.15,
@@ -3748,7 +3238,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.2,
@@ -3763,7 +3253,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.25,
@@ -3778,7 +3268,7 @@
      "verdict": "pass"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "modularity",
      "density": 0.3,
@@ -3793,7 +3283,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.05,
@@ -3808,7 +3298,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.1,
@@ -3823,7 +3313,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.15,
@@ -3838,7 +3328,7 @@
      "verdict": "insufficient"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.2,
@@ -3853,7 +3343,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.25,
@@ -3868,7 +3358,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "test",
      "metric": "path_length",
      "density": 0.3,
@@ -3883,7 +3373,7 @@
      "verdict": "fail"
     },
     {
-     "family": "exploratory",
+     "family": "primary",
      "kind": "family-wise",
      "metric": null,
      "density": null,
@@ -3900,114 +3390,114 @@
    ],
    "p_histogram": {
     "assortativity": [
-     482,
-     4,
-     5,
-     1,
-     0,
-     1,
-     1,
-     0,
-     1,
-     1,
-     1,
-     0,
-     0,
-     0,
-     1,
-     0,
-     0,
-     0,
-     0,
-     2
-    ],
-    "clustering": [
-     221,
+     1668,
+     308,
+     223,
+     124,
+     83,
+     63,
+     58,
      37,
+     45,
+     33,
+     26,
+     27,
+     26,
      24,
      18,
-     21,
-     21,
-     16,
-     12,
-     10,
-     9,
-     12,
-     7,
+     18,
+     24,
      17,
-     16,
-     11,
-     12,
-     11,
-     10,
-     4,
-     11
+     18,
+     160
+    ],
+    "clustering": [
+     452,
+     223,
+     205,
+     146,
+     155,
+     136,
+     129,
+     111,
+     117,
+     116,
+     119,
+     111,
+     112,
+     119,
+     97,
+     91,
+     102,
+     93,
+     112,
+     254
     ],
     "global_efficiency": [
-     333,
-     25,
-     23,
-     9,
-     11,
-     6,
-     5,
-     12,
-     8,
-     7,
-     7,
-     4,
-     3,
-     4,
-     2,
-     14,
-     7,
-     0,
-     7,
-     13
+     672,
+     274,
+     218,
+     143,
+     139,
+     120,
+     98,
+     99,
+     101,
+     74,
+     81,
+     75,
+     68,
+     82,
+     72,
+     74,
+     81,
+     70,
+     75,
+     384
     ],
     "modularity": [
-     74,
-     46,
-     32,
-     26,
-     30,
-     21,
-     22,
-     25,
-     20,
-     17,
-     16,
-     21,
-     17,
-     28,
-     11,
-     21,
-     17,
-     15,
-     19,
-     22
+     249,
+     173,
+     170,
+     137,
+     147,
+     148,
+     160,
+     135,
+     126,
+     118,
+     142,
+     120,
+     105,
+     116,
+     111,
+     131,
+     125,
+     146,
+     122,
+     319
     ],
     "path_length": [
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0,
-     0
+     293,
+     120,
+     92,
+     75,
+     75,
+     59,
+     40,
+     34,
+     47,
+     42,
+     36,
+     27,
+     32,
+     31,
+     31,
+     29,
+     31,
+     27,
+     26,
+     150
     ]
    },
    "warnings": {
@@ -4024,8 +3514,8 @@
      "not_converged": 0.272,
      "degenerate": 0.082,
      "d1_user": 0.69057727273,
-     "d1_ref": 0.6897999999840001,
-     "d2_ref": 0.6917229665160001,
+     "d1_ref": 0.689799999984,
+     "d2_ref": 0.691722966516,
      "excess_overlap": -0.00114569377,
      "unmixed_fraction": 0.19703103084000004
     },
@@ -4036,7 +3526,7 @@
      "d1_user": 0.63957727274,
      "d1_ref": 0.6368840909139999,
      "d2_ref": 0.640414114842,
-     "excess_overlap": -0.0008368421199999999,
+     "excess_overlap": -0.00083684212,
      "unmixed_fraction": 0.14561361346799997
     },
     {
@@ -4046,7 +3536,7 @@
      "d1_user": 0.623589230772,
      "d1_ref": 0.619347692308,
      "d2_ref": 0.6233815384760001,
-     "excess_overlap": 0.00020769230000000023,
+     "excess_overlap": 0.00020769230000000012,
      "unmixed_fraction": 0.10263063052799999
     },
     {
@@ -4056,28 +3546,28 @@
      "d1_user": 0.6147873563220001,
      "d1_ref": 0.611170114956,
      "d2_ref": 0.6164636418580001,
-     "excess_overlap": -0.0016762855759999997,
-     "unmixed_fraction": 0.07181381374200001
+     "excess_overlap": -0.001676285576,
+     "unmixed_fraction": 0.071813813742
     },
     {
      "density": 0.25,
      "not_converged": 0.034,
      "degenerate": 0.0,
      "d1_user": 0.6125568807499999,
-     "d1_ref": 0.6100311926520001,
+     "d1_ref": 0.610031192652,
      "d2_ref": 0.614560212468,
      "excess_overlap": -0.0020033317100000003,
-     "unmixed_fraction": 0.045743743697999995
+     "unmixed_fraction": 0.045743743698
     },
     {
      "density": 0.3,
      "not_converged": 0.026,
      "degenerate": 0.0,
-     "d1_user": 0.613898473282,
+     "d1_user": 0.6138984732820001,
      "d1_ref": 0.612120610684,
-     "d2_ref": 0.6156919244819999,
+     "d2_ref": 0.615691924482,
      "excess_overlap": -0.0017934511919999998,
-     "unmixed_fraction": 0.029953953924000003
+     "unmixed_fraction": 0.029953953924
     }
    ],
    "invalid": [

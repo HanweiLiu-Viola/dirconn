@@ -106,7 +106,7 @@ def test_constant_null_gives_nan_z_without_a_runtime_warning():
 
 def test_row_without_valid_replicates_is_invalid():
     row = _test_row(
-        "clustering", 0.1, "degree", "exploratory", 0.3, "ok", np.full(5, np.nan), "two-sided"
+        "clustering", 0.1, "degree", "primary", 0.3, "ok", np.full(5, np.nan), "two-sided"
     )
     assert row["status"] == "invalid:no_valid_null"
     assert math.isnan(row["p"]) and row["n_valid"] == 0 and row["p_min"] == 1.0
@@ -129,17 +129,31 @@ def test_table_columns_roles_and_order(base):
         part = t[t["metric"] == metric]
         assert part["density"].iloc[:3].tolist() == list(GRID)
         assert math.isnan(part["density"].iloc[3])
-        assert part["role"].tolist() == ["exploratory"] * 3 + ["primary"]
+        assert part["role"].tolist() == ["primary"] * 3 + ["descriptive"]
     assert (t["null"] == "degree").all()
-    np.testing.assert_allclose(t["p_min"], 1.0 / (t["n_valid"] + 1))
+    primary = t[t["role"] == "primary"]
+    np.testing.assert_allclose(primary["p_min"], 1.0 / (primary["n_valid"] + 1))
 
 
-def test_families_are_corrected_separately(base):
+def test_all_single_density_tests_are_one_family(base):
     _, res = base
     t = res.table
-    for role in ("primary", "exploratory"):
-        part = t[t["role"] == role]
-        np.testing.assert_allclose(part["p_adj"], adjust_pvalues(part["p"].to_numpy(), "fdr_bh"))
+    primary = t[t["role"] == "primary"]
+    assert len(primary) == len(METRICS) * len(GRID)
+    np.testing.assert_allclose(primary["p_adj"], adjust_pvalues(primary["p"].to_numpy(), "fdr_bh"))
+
+
+def test_auc_rows_are_descriptive_without_a_test(base):
+    _, res = base
+    auc = res.table[res.table["role"] == "descriptive"]
+    assert auc["metric"].tolist() == sorted(METRICS) and auc["density"].isna().all()
+    for column in ("null_sd", "z", "p", "p_adj", "p_min"):
+        assert auc[column].isna().all(), column
+    for _, row in auc.iterrows():
+        null_auc = res.null_auc.sel(metric=row["metric"]).values
+        assert row["null_mean"] == pytest.approx(np.nanmean(null_auc))
+        assert row["n_valid"] == np.count_nonzero(~np.isnan(null_auc))
+        assert row["status"] == "ok" and np.isfinite(row["observed"])
 
 
 def test_null_arrays_and_diagnostics_shapes(base):
@@ -341,8 +355,8 @@ def test_invalid_observed_values_have_nan_p_and_stay_out_of_the_family():
     assert math.isnan(low["p"]) and math.isnan(low["p_adj"]) and math.isnan(low["z"])
     auc = t[(t["metric"] == "path_length") & t["density"].isna()].iloc[0]
     assert auc["status"] == "invalid:disconnected" and math.isnan(auc["p"])
-    exploratory = t[(t["role"] == "exploratory") & t["p"].notna()]
-    np.testing.assert_allclose(exploratory["p_adj"], adjust_pvalues(exploratory["p"].to_numpy()))
+    primary = t[(t["role"] == "primary") & t["p"].notna()]
+    np.testing.assert_allclose(primary["p_adj"], adjust_pvalues(primary["p"].to_numpy()))
 
 
 def test_invalid_replicates_reduce_n_valid_and_warn():
@@ -376,7 +390,8 @@ def test_a_density_without_successful_swaps_is_degenerate():
         res = graph_test(g, ["clustering"], n_null=5, densities=(0.1, 0.15), seed=0)
     assert (res.mixing["mixing_status"] == "degenerate").all()
     t = res.table
-    assert (t["p"] == 1.0).all() and t["z"].isna().all()
+    primary = t[t["role"] == "primary"]
+    assert (primary["p"] == 1.0).all() and t["z"].isna().all()
 
 
 # ---------------------------------------------------------------------- mixing (6.9.4, T4)

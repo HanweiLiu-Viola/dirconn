@@ -32,12 +32,12 @@ Chinese planning documents use.
 | pilot run | 先导运行 | A small set of null replicates at several numbers of swap attempts per edge, made before the test to check the mixing. |
 | reference level | 参考档位 | The number of swap attempts per edge with which the pilot run compares the user's number: `max(100, 10 * n_swaps_per_edge)`. |
 | unmixed replicate | 未混合副本 | A null replicate whose edge overlap is more than the mean edge overlap at the reference level plus 0.05. |
-| product null | 乘积零模型 | A null distribution over a density grid in which the null replicates of different densities are independent. |
-| area under the curve (AUC) | 曲线下面积 | The trapezoidal integral of a metric over the density grid. The primary test uses it. |
+| product null | 乘积零模型 | A null distribution over a density grid in which the null replicates of different densities are independent. It does not give a calibrated test of the AUC, because the observed graphs of the densities are nested. |
+| area under the curve (AUC) | 曲线下面积 | The trapezoidal integral of a metric over the density grid. `graph_test` reports it as a descriptive value, without a p-value. |
 | empirical p-value | 经验 p 值 | `(1 + number of null statistics at least as extreme) / (1 + number of null statistics)`. A tie counts as at least as extreme. |
 | graph-level metric | 图级指标 | A metric with one value for each graph. |
 | node-level metric | 节点级指标 | A metric with one value for each node. |
 | valid / invalid | 有效 / 无效 | A metric value is valid if the metric is defined on the graph. An invalid value is NaN and has a status `invalid:<reason>`. |
-| primary test | 主检验 | A test of the area under the density curve (AUC) of a metric. Its result supports a conclusion. |
-| exploratory test | 探索性检验 | A test at one density. Its result describes the data only. |
+| primary test | 主检验 | A test of a metric at one density. All primary tests of one call are one correction family. Its result supports a conclusion. |
+| descriptive value | 描述性数值 | A value in the result table without a test, for example the AUC of a metric. It does not support a conclusion. |
 | correction family | 校正家族 | A set of p-values that are corrected together for multiple comparisons. |

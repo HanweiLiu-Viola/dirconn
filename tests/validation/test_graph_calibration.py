@@ -52,15 +52,16 @@ def test_pass_if_and_only_if_lower_below_alpha_or_upper_below_margin():
         assert (cell["verdict"] == "pass") == expected
 
 
-def _record(study, index, p_primary, p_explore, adj_primary=None, adj_explore=None):
+def _record(study, index, p_primary, adj_primary=None):
     metrics = list(study.metrics)
     grid = list(density_grid())
-    rows = [(m, d, "exploratory") for m in metrics for d in grid] + [
-        (m, None, "primary") for m in metrics
+    rows = [(m, d, "primary") for m in metrics for d in grid] + [
+        (m, None, "descriptive") for m in metrics
     ]
-    p = [p_explore] * (len(metrics) * len(grid)) + [p_primary] * len(metrics)
-    adj_p = [adj_explore if adj_explore is not None else p_explore] * (len(metrics) * len(grid))
-    adj_p += [adj_primary if adj_primary is not None else p_primary] * len(metrics)
+    n_tests = len(metrics) * len(grid)
+    p = [p_primary] * n_tests + [None] * len(metrics)
+    adj_p = [adj_primary if adj_primary is not None else p_primary] * n_tests
+    adj_p += [None] * len(metrics)
     n_rows = len(rows)
     return {
         "study": study.label,
@@ -88,36 +89,38 @@ def _record(study, index, p_primary, p_explore, adj_primary=None, adj_explore=No
 
 def test_summarize_counts_rejections_and_family_wise_rejections():
     study = gc.Study("iid", True, 30, 200, 999)
-    records = [_record(study, i, 0.04 if i < 10 else 0.5, 0.5) for i in range(200)]
-    records[0]["p"][0] = None  # one invalid exploratory value
+    records = [_record(study, i, 0.04 if i < 10 else 0.5) for i in range(200)]
+    records[0]["p"][0] = None  # one invalid primary value (clustering at the first density)
     records[0]["status"][0] = "invalid:disconnected"
     s = gc.summarize(records, study)
     assert s["n_records"] == 200
-    primary = [c for c in s["cells"] if c["family"] == "primary" and c["kind"] == "test"]
-    assert {c["metric"] for c in primary} == set(gc.DIRECTED_METRICS)
-    at_05 = [c for c in primary if c["alpha"] == 0.05]
-    assert all(c["x"] == 10 and c["n"] == 200 for c in at_05)
-    assert all(c["k"] == (len(gc.DIRECTED_METRICS) + 1) * 2 for c in primary)
-    family = [c for c in s["cells"] if c["family"] == "primary" and c["kind"] == "family-wise"]
+    assert {c["family"] for c in s["cells"]} == {"primary"}
+    tests = [c for c in s["cells"] if c["kind"] == "test"]
+    n_densities = len(density_grid())
+    assert len(tests) == len(gc.DIRECTED_METRICS) * n_densities * len(gc.ALPHAS)
+    assert all(c["density"] is not None for c in tests)  # the AUC rows are not judged
+    assert all(c["k"] == (len(gc.DIRECTED_METRICS) * n_densities + 1) * 2 for c in s["cells"])
+    at_05 = [c for c in tests if c["alpha"] == 0.05]
+    assert at_05[0]["x"] == 9 and at_05[0]["n"] == 199
+    assert all(c["x"] == 10 and c["n"] == 200 for c in at_05[1:])
+    family = [c for c in s["cells"] if c["kind"] == "family-wise"]
     assert [c["x"] for c in family] == [10, 0]  # p_adj 0.04 <= 0.05, not <= 0.01
-    first = next(c for c in s["cells"] if c["family"] == "exploratory" and c["kind"] == "test")
-    assert first["n"] == 199
     assert s["warnings"]["unmixed"] == 0.5
     assert s["invalid"][0]["fraction"] == pytest.approx(1 / 200)
-    assert sum(s["p_histogram"]["clustering"]) == 200
+    assert sum(s["p_histogram"]["clustering"]) == 200 * n_densities - 1
     assert gc.passes([s])
 
 
 def test_passes_ignores_the_supplementary_design_and_insufficient_cells():
     iid = gc.Study("iid", False, 30, 200, 999)
     hetero = gc.Study("hetero", False, 30, 200, 999)
-    good = gc.summarize([_record(iid, i, 0.5, 0.5) for i in range(200)], iid)
-    bad = gc.summarize([_record(hetero, i, 0.001, 0.001) for i in range(200)], hetero)
+    good = gc.summarize([_record(iid, i, 0.5) for i in range(200)], iid)
+    bad = gc.summarize([_record(hetero, i, 0.001) for i in range(200)], hetero)
     assert any(c["verdict"] == "fail" for c in bad["cells"])
     assert gc.passes([good, bad])
     failing = gc.summarize([_record(iid, i, 0.001, 0.5) for i in range(200)], iid)
     assert not gc.passes([failing])
-    few = gc.summarize([_record(iid, i, 0.001, 0.001) for i in range(50)], iid)
+    few = gc.summarize([_record(iid, i, 0.001) for i in range(50)], iid)
     assert all(c["verdict"] == "insufficient" for c in few["cells"]) and gc.passes([few])
 
 
@@ -166,18 +169,19 @@ def test_observed_graphs_are_reproducible_and_hetero_is_undirected_only():
 
 def test_report_is_deterministic_and_states_the_result():
     study = gc.Study("iid", False, 30, 120, 999)
-    s = gc.summarize([_record(study, i, 0.5, 0.5) for i in range(120)], study)
+    s = gc.summarize([_record(study, i, 0.5) for i in range(120)], study)
     meta = {"actual_wall_s": 3600.0, "environment": {"numpy": "2"}}
     text = gc.render_report([s], meta, findings="Hand-written reading.")
     assert text == gc.render_report([s], meta, findings="Hand-written reading.")
     assert "**Result: the calibration passes**" in text
     assert "## What was observed" in text and "Hand-written reading." in text
-    assert "| clustering (AUC) | 0.05 | 0 / 120 |" in text
+    assert "| clustering at 0.05 | 0.05 | 0 / 120 |" in text
+    assert "(AUC)" not in text
 
 
 def test_results_round_trip_through_json(tmp_path):
     study = gc.Study("iid", False, 30, 120, 999)
-    s = gc.summarize([_record(study, i, 0.5, 0.5) for i in range(120)], study)
+    s = gc.summarize([_record(study, i, 0.5) for i in range(120)], study)
     path = tmp_path / "results.json"
     gc.save_results([s], {"tier": "test", "nan": math.nan}, path)
     summaries, meta = gc.load_results(path)

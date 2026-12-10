@@ -6,6 +6,7 @@ Each observed graph is one unit of work (``dirconn.validation.graph_calibration.
     python tools/run_graph_calibration.py --tier smoke     # the 50-graph smoke version
     python tools/run_graph_calibration.py                  # the full run: gate, run, report
     python tools/run_graph_calibration.py --from-results   # re-render without running
+    python tools/run_graph_calibration.py --from-records   # summarize the saved records again
 
 Finished graphs are appended to the records file (default
 ``validation/graph/graph_calibration.jsonl``) as they come in, so an interrupted run resumes
@@ -139,11 +140,26 @@ def main(argv: list[str] | None = None) -> int:
         "--findings", type=Path, default=ROOT / "docs" / "graph_validation_findings.md"
     )
     parser.add_argument("--from-results", action="store_true", help="re-render, run nothing")
+    parser.add_argument(
+        "--from-records",
+        action="store_true",
+        help="summarize the saved records again and keep the run metadata; run nothing",
+    )
     parser.add_argument("--gate-only", action="store_true", help="measure, estimate, run nothing")
     args = parser.parse_args(argv)
 
     if args.from_results:
         summaries, meta = load_results(args.results)
+    elif args.from_records:
+        _, meta = load_results(args.results)
+        with open(args.records, encoding="utf-8") as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
+        studies = FULL if meta.get("tier", "full") == "full" else (SMOKE,)
+        summaries = [summarize(records, s) for s in studies]
+        meta = {**meta, "passes": passes(summaries)}
+        save_results(summaries, meta, args.results)
+        summaries, meta = load_results(args.results)
+        print(f"calibration {'passes' if meta['passes'] else 'FAILS'}; results in {args.results}")
     else:
         studies = FULL if args.tier == "full" else (SMOKE,)
         measured = gate(studies, args.jobs)

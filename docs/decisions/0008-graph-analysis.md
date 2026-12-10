@@ -138,7 +138,9 @@ Derived graphs (`threshold`) do not repeat these warnings.
 Date: 2026-12-09. Status: accepted for stage G2. The rules T1 to T10 below are binding for
 `dirconn.graph.nulls`, `dirconn.graph.testing` and the Type I calibration
 (`dirconn.validation.graph_calibration`). They were fixed before the code and before the
-calibration ran.
+calibration ran. The first calibration showed that the AUC test is anti-conservative. On
+2026-12-10 the AUC became descriptive; T7, T9 and T10 below give the revised rules, and the last
+section of this ADR records the change.
 
 ### Scope
 
@@ -270,10 +272,10 @@ For a row with the observed statistic `T_obs` and `R = n_valid` valid replicate 
   threshold of Benjamini–Hochberg or Bonferroni; one warning lists these rows and asks for a
   larger `n_null`.
 
-**Families.** The primary family is the AUC tests of all graph-level metrics of one graph and one
-null model (`role = "primary"`). The exploratory family is the single-density tests of the same
-metrics (`role = "exploratory"`). `adjust_pvalues` corrects each family separately; NaN p-values
-are not in a family. Node-level metrics are not tested.
+**Family.** The single-density tests of all graph-level metrics of one graph and one null model
+are one family (`role = "primary"`). `adjust_pvalues` corrects the family with `correction`; NaN
+p-values are not in the family. The AUC rows (`role = "descriptive"`) have no p-value and are not
+in the family (T9). Node-level metrics are not tested.
 
 ### T8 Same metric settings for observed and null graphs
 
@@ -290,7 +292,11 @@ observed metrics at all densities are computed before any replicate, so an inval
   different densities are independent, and each starts from the thresholded observed graph of its
   density. The AUC of replicate `r` integrates `T_r(d_1), ..., T_r(d_K)`. Only replicates that are
   valid at every density are in the AUC null distribution. If the observed value is invalid at a
-  density, the AUC row has the status of the first such density and `p = NaN`.
+  density, the AUC row has the status of the first such density.
+- **The AUC is descriptive.** The AUC row has the observed AUC, the mean of the null AUC and the
+  number of complete replicates. `null_sd`, `z`, `p`, `p_adj` and `p_min` are NaN, because the
+  product null does not give a calibrated AUC test (see the known risk below and the last
+  section).
 - **Streams.** Every pair (replicate, density) has its own stream:
   - main replicate: `null_rng(seed, r, d) = default_rng(SeedSequence(seed,
     spawn_key=(0x4E554C4C, r, round(d * 10**6))))`;
@@ -303,13 +309,13 @@ observed metrics at all densities are computed before any replicate, so an inval
   values of different densities are correlated. The product null has independent densities. Even
   if every density on its own is a draw from the null model, the variance of the observed AUC can
   be larger than the variance of the null AUC, and the AUC test can reject too often. The Type I
-  calibration with the `iid` design tests this directly.
+  calibration with the `iid` design tested this directly, and the risk occurred.
 
 ### T10 Type I calibration criterion
 
-- **Cells.** Primary family: the AUC test of each metric, and the family-wise rejection
-  (below). Exploratory family: the test of each metric and density, and the family-wise
-  rejection. Each cell is judged at `alpha = 0.05` and at `alpha = 0.01`.
+- **Cells.** The test of each metric and density, and the family-wise rejection (below) of the
+  family. The descriptive AUC rows have no test and no cell. Each cell is judged at
+  `alpha = 0.05` and at `alpha = 0.01`.
 - **Counts.** For a test cell, `X` is the number of observed graphs with a valid `p <= alpha`, and
   `N` is the number of observed graphs with a valid `p`. For a family-wise cell, `X` is the number
   of observed graphs with at least one corrected rejection in the family (under the global null,
@@ -324,3 +330,26 @@ observed metrics at all densities are computed before any replicate, so an inval
   the decision. The smoke test in CI uses the same code.
 - The criterion is fixed before the run. It is not changed after the results are known, and a
   failed cell is not hidden by a different seed.
+
+### Revision of 2026-12-10: the AUC is descriptive
+
+- **Result of the first calibration.** In the first design, the AUC tests were the primary family
+  and the single-density tests were the exploratory family. In the `iid` design every judged AUC
+  cell failed: at `alpha = 0.05` the AUC tests rejected 9.6 % to 23.6 % (undirected) and 9.2 % to
+  21.4 % (directed) of the null graphs. Every single-density cell and both family-wise cells of
+  the exploratory family passed. The full tables are in `docs/graph_validation.md` at commit
+  `81bc0bc`.
+- **Cause.** The known risk of T9: the observed z-scores of adjacent densities are correlated
+  (up to 0.65), and the product null has independent densities. The variance of the observed AUC
+  z-score was 1.2 to 2.5 instead of 1. `docs/graph_validation_findings.md` gives the numbers.
+- **Decision (by the project owner).** The single-density tests become the primary family. The
+  AUC stays in the table as a descriptive value without a p-value. A nested null for the AUC is
+  not part of stage G2.
+- **What did not change.** The T10 criterion (cells of a family, Clopper–Pearson interval at
+  `1 - 0.05 / K`, `L <= alpha` or `U <= 1.5 * alpha`, `N < 100` not judged), the designs, the
+  seeds and the null replicates. The single-density p-values and their correction are the same
+  as in the first run, because their family has the same members.
+- **Records.** The 1500 records of the first run were converted, not run again: the roles were
+  renamed, the AUC p-values were removed, and the warning kinds were checked against the new
+  rules (no record changed). Seven units, run again with the new code, gave records identical to
+  the converted records (all fields except the run time).
