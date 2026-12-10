@@ -46,15 +46,17 @@ COPY . /opt/dirconn-src
 
 # Extras: everything except `gpu` (torch is measured separately, tools/gpu_check.py) and
 # `plot-extra` (3D needs a display; surface maps are drawn on the host from exported results).
-# `app` is the BIDS App (jinja2, pydantic, joblib).
+# `app` is the BIDS App (jinja2, pydantic, joblib); `graph` is networkx for dirconn.graph and
+# the dirconn-graph command.
 # pytest, nbformat and packaging run the test suite inside the image. The notebooks are generated
 # from examples/ and are never committed, so they are made here.
 RUN pip install --no-cache-dir -c /opt/dirconn-src/constraints/docker.txt \
-        "/opt/dirconn-src[connectivity,pcmci,stats,parallel,speed,plot,app]" \
+        "/opt/dirconn-src[connectivity,pcmci,stats,parallel,speed,plot,app,graph]" \
         jupyterlab pytest nbformat packaging \
  && pip freeze > /opt/environment-lock.txt \
  && python /opt/dirconn-src/tools/make_notebooks.py --out /opt/dirconn/tutorials \
- && python -c "import dirconn, mne, mne_connectivity, tigramite, pycirclize, jinja2, pydantic; import dirconn.reports.collect; print('dirconn', dirconn.__version__)"
+ && python -c "import dirconn, mne, mne_connectivity, tigramite, pycirclize, jinja2, pydantic, networkx; import dirconn.reports.collect; print('dirconn', dirconn.__version__)" \
+ && dirconn-graph --version
 
 # A normal user: with a bind-mounted /work, a root container writes files the host user may not
 # own. UID 1000 is the usual first account on Linux; pass --user to docker run when it is not.

@@ -75,6 +75,7 @@ nbconvert==7.17.2
 nbformat==5.11.1
 nest-asyncio2==1.7.4
 netCDF4==1.7.4
+networkx==3.7
 nibabel==5.5.0
 notebook_shim==0.2.4
 numba==0.68.0

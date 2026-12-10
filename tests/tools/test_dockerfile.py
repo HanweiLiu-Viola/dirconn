@@ -1,7 +1,8 @@
 """Dockerfile and .dockerignore: dirconn-bids is the entrypoint and the image records its tag.
 
-The static tests only read the files. ``test_image_runs_the_fixture`` needs a Docker daemon and a
-built image (``DIRCONN_TEST_IMAGE=<tag>``) and runs only with ``-m docker``.
+The static tests only read the files. ``test_image_runs_the_fixture`` and
+``test_image_runs_dirconn_graph`` need a Docker daemon and a built image
+(``DIRCONN_TEST_IMAGE=<tag>``) and run only with ``-m docker``.
 """
 
 from __future__ import annotations
@@ -47,11 +48,22 @@ def test_dockerfile_installs_the_app_extra():
     match = re.search(r"/opt/dirconn-src\[([^\]]*)\]", text)
     assert match is not None
     extras = set(match.group(1).split(","))
-    assert {"connectivity", "pcmci", "stats", "parallel", "speed", "plot", "app"} == extras
+    assert {"connectivity", "pcmci", "stats", "parallel", "speed", "plot", "app", "graph"} == extras
     smoke = re.search(r'python -c "(import [^"]*)"', text)
     assert smoke is not None
     for name in ("jinja2", "pydantic", "dirconn.reports.collect"):
         assert name in smoke.group(1)
+
+
+def test_dockerfile_installs_the_graph_extra():
+    text = _joined()
+    match = re.search(r"/opt/dirconn-src\[([^\]]*)\]", text)
+    assert match is not None and "graph" in match.group(1).split(",")
+    smoke = re.search(r'python -c "(import [^"]*)"', text)
+    assert smoke is not None and "networkx" in smoke.group(1)
+    assert "dirconn-graph --version" in text
+    pins = (ROOT / "constraints" / "docker.txt").read_text(encoding="utf-8").splitlines()
+    assert any(re.fullmatch(r"networkx==\d+\.\d+(\.\d+)?", line) for line in pins)
 
 
 def test_dockerfile_sets_the_provenance_variables():
@@ -116,3 +128,41 @@ def test_image_runs_the_fixture(tmp_path: Path):
     ).stdout
     kept = (run_dir / "environment-lock.txt").read_text(encoding="utf-8")
     assert kept.replace("\r\n", "\n") == lock.replace("\r\n", "\n")
+
+
+@pytest.mark.docker
+def test_image_runs_dirconn_graph(tmp_path: Path):
+    import os
+
+    import numpy as np
+
+    image = os.environ.get("DIRCONN_TEST_IMAGE")
+    if not image:
+        pytest.skip("set DIRCONN_TEST_IMAGE to the built image tag to run this test")
+    if shutil.which("docker") is None:
+        pytest.skip("docker is not on PATH")
+    inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True)
+    if inspect.returncode != 0:
+        pytest.skip(f"docker image {image} is not available locally")
+
+    rng = np.random.default_rng(0)
+    weights = np.triu(rng.uniform(size=(12, 12)), 1)
+    np.savetxt(tmp_path / "m.csv", weights + weights.T, delimiter=",")
+    command = [
+        "docker", "run", "--rm", "--entrypoint", "dirconn-graph", "-v", f"{tmp_path}:/work",
+        image, "/work/m.csv", "--metrics", "clustering", "--seed", "1", "--n-null", "19",
+        "--densities", "0.2", "0.3", "--participant-label", "01", "--datatype", "dwi",
+        "-o", "/work/out",
+    ]  # fmt: skip
+    proc = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    assert proc.returncode == 0, proc.stderr
+    unit = tmp_path / "out" / "dirconn" / "sub-01" / "dwi"
+    names = sorted(p.name for p in unit.iterdir())
+    assert names == [
+        "sub-01_desc-graph_metrics.json",
+        "sub-01_desc-graph_metrics.tsv",
+        "sub-01_desc-graph_nodes.tsv",
+        "sub-01_desc-graph_null.nc",
+    ]
+    sidecar = json.loads((unit / "sub-01_desc-graph_metrics.json").read_text(encoding="utf-8"))
+    assert sidecar["software"]["networkx"] is not None
