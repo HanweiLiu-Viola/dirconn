@@ -177,6 +177,7 @@ several results side by side, a grouping of the nodes, or the cortical surface.
    yeo_groups
    region_values
    dominant_networks
+   plot_null
 
 Graph analysis
 --------------
@@ -184,7 +185,8 @@ Graph analysis
 Graph metrics of functional or structural connectivity matrices, and tests of graph-level metrics
 against a degree-preserving null model (``pip install dirconn[graph]``; see
 :doc:`decisions/0008-graph-analysis`, the :doc:`glossary` and :doc:`graph_validation`). These names are importable from
-``dirconn.graph``, and :func:`~dirconn.io.connectome.read_connectome` from ``dirconn.io.connectome``.
+``dirconn.graph``, :func:`~dirconn.io.connectome.read_connectome` from ``dirconn.io.connectome`` and the
+writer of the ``dirconn-graph`` result from ``dirconn.io.graph_derivatives`` (see :doc:`outputs`).
 
 .. currentmodule:: dirconn.graph
 
@@ -197,12 +199,15 @@ against a degree-preserving null model (``pip install dirconn[graph]``; see
    density_grid
    graph_metrics
    node_metrics
+   node_metrics_by_density
+   metric_definition
    list_metrics
    MetricSpec
    graph_test
    GraphTestResult
    null_replicate
    null_rng
+   pilot_rng
    NullReplicate
    GraphInputError
    GraphMetricError
@@ -215,6 +220,10 @@ against a degree-preserving null model (``pip install dirconn[graph]``; see
    :nosignatures:
 
    io.connectome.read_connectome
+   io.graph_derivatives.write_graph_result
+   io.graph_derivatives.graph_result_files
+   io.graph_derivatives.read_graph_table
+   io.graph_derivatives.rebuild_null_auc
 
 Files and data
 --------------

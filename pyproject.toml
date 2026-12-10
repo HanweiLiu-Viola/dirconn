@@ -67,6 +67,7 @@ dev = ["pytest>=8", "packaging", "ruff>=0.5", "mypy>=1.10", "nbformat>=5", "sphi
 
 [project.scripts]
 dirconn-bids = "dirconn.cli.run:main"
+dirconn-graph = "dirconn.cli.graph:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dirconn"]

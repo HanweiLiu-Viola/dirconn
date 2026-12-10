@@ -8,8 +8,9 @@ the title.
 
 :func:`plot` draws a :class:`~dirconn.Connectivity` as one of :data:`PLOT_KINDS`; the figure
 functions are in :mod:`dirconn.viz.matrices`, :mod:`dirconn.viz.spectra` and
-:mod:`dirconn.viz.graphs`. The figures that need more than a result (a grouping of the nodes, the
-cortical surface) are in :mod:`dirconn.viz.brain`. All of them are re-exported here.
+:mod:`dirconn.viz.graphs`, which also has :func:`plot_null` for the result of a graph test. The
+figures that need more than a result (a grouping of the nodes, the cortical surface) are in
+:mod:`dirconn.viz.brain`. All of them are re-exported here.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from dirconn.viz.brain import (
     yeo_groups,
     yeo_networks,
 )
-from dirconn.viz.graphs import network_graph
+from dirconn.viz.graphs import network_graph, plot_null
 from dirconn.viz.matrices import (
     connectivity_grid,
     connectivity_grids,
@@ -53,6 +54,7 @@ __all__ = [
     "group_matrix",
     "network_graph",
     "plot",
+    "plot_null",
     "region_values",
     "time_frequency",
     "truth_comparison",
