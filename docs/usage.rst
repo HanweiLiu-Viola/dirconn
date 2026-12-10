@@ -373,11 +373,119 @@ Limitations
   asymmetry produced by noise, for example by a different signal-to-noise ratio of a MEG region
   and an LFP contact.
 
+Graph analysis of one matrix: ``dirconn-graph``
+-----------------------------------------------
+
+``dirconn-graph`` analyses one connectivity matrix file, for example the CSV of MRtrix3
+``tck2connectome`` (see :doc:`graph_neurodesk`)::
+
+    dirconn-graph connectome.csv --lut fs_default.txt --metrics clustering global_efficiency \
+        --seed 1 --participant-label 01 --datatype dwi -o OUTPUT_DIR
+
+It reads the matrix (:func:`~dirconn.io.connectome.read_connectome`), computes node-level metrics
+on the thresholded graphs (:func:`~dirconn.graph.node_metrics_by_density`), tests graph-level
+metrics against the degree-preserving null model over a density grid
+(:func:`~dirconn.graph.graph_test`) and writes four files to
+``OUTPUT_DIR/dirconn/sub-<label>[/ses-<label>]/<datatype>/`` (section "Graph results" of
+:doc:`outputs`). It needs the ``graph`` extra only for ``modularity`` and ``betweenness``. A default
+below is the default of the Python function.
+
+Reading (the arguments of ``read_connectome``):
+
+``MATRIX``
+    Text file with one matrix row on each line.
+``--kind {structural,functional}``
+    Kind of connectivity (default ``structural``).
+``--directed``
+    The matrix describes a directed graph: row ``i`` is the source, column ``j`` the target.
+``--triangle {full,upper,lower}``
+    The part of an undirected matrix that the file stores. ``tck2connectome`` without
+    ``-symmetric`` writes the upper triangle: give ``--triangle upper``. Default: the full matrix.
+``--labels FILE``
+    Tab-separated node table with the column ``name`` (optional ``index``, ``x``, ``y``, ``z``,
+    ``region``, ``hemisphere``, ``atlas``). Not together with ``--lut``.
+``--lut FILE``
+    MRtrix3 or FreeSurfer lookup table; the indices other than 0 must be 1 to n.
+``--coord-units {m,mm}``
+    Units of ``x``, ``y``, ``z`` in ``--labels``; required when the table has coordinates.
+``--header {auto,yes,no}``
+    Does the matrix file have a header row (default ``auto``).
+``--delimiter CHAR``
+    Column separator: one character, ``tab`` or ``space`` (default: detected).
+
+Test (the arguments of ``graph_test``):
+
+``--metrics NAME [NAME ...]``
+    Graph-level metrics to test (required).
+``--seed N``
+    Seed of the null model, 0 or more (required). The same seed gives the same result.
+``--null NAME``
+    Null model (default ``degree``, the only one so far).
+``--n-null N``
+    Number of null replicates (default 1000).
+``--densities D [D ...]``
+    Density grid, strictly increasing, at least two values (default 0.05 to 0.30 in steps of 0.05).
+``--alternative {two-sided,greater,less}``
+    Alternative hypothesis (default ``two-sided``).
+``--correction {fdr_bh,bonferroni,none}``
+    Correction over all metrics and densities (default ``fdr_bh``).
+``--alpha A``
+    Significance level, in (0, 1) (default 0.05).
+``--n-swaps-per-edge N``
+    Edge-swap attempts for each edge of a replicate (default 10).
+``--binarize`` / ``--no-binarize``
+    Make the thresholded graphs binary (default ``--binarize``).
+``--normalize {max,none}``, ``--length {inverse,neglog}``
+    Weight settings of a weighted graph (defaults ``max`` and ``inverse``).
+``--node-metrics NAME [NAME ...]``
+    Node-level metrics, without p-values (default ``degree clustering``).
+
+Output:
+
+``-o``, ``--output-dir DIR``
+    Output directory; the result goes to ``DIR/dirconn`` (required).
+``--participant-label LABEL``
+    Participant label, with or without ``sub-``; letters and digits (required).
+``--session LABEL``
+    Session label, with or without ``ses-`` (optional).
+``--datatype TYPE``
+    BIDS data type of the source of the matrix, for example ``dwi``, ``func``, ``eeg`` or ``meg``
+    (required: a matrix file does not tell its source).
+``--desc LABEL``
+    Value of the ``desc`` entity, letters and digits (default ``graph``). Give another value to
+    keep two results of one participant, for example ``graphSift2``.
+``--overwrite``
+    Replace an existing result. Without it, an existing file of the result stops the command
+    before any computation.
+``--version``
+    Print the version and exit.
+
+Exit codes:
+
+======  ===================================================================================
+Code    Meaning
+======  ===================================================================================
+0       The result is written.
+1       An input, metric, null-model or file error, or the result exists without
+        ``--overwrite``. The message starts with ``dirconn-graph: error:``; no traceback.
+2       Invalid arguments (argparse).
+======  ===================================================================================
+
+Any other error is an error in the program and shows its traceback. Warnings (for example poor
+mixing of the null model) are printed to stderr once each, as ``dirconn-graph: warning: ...``, and
+copied to the sidecar.
+
+**Overwriting.** The command writes the files to a temporary directory next to the result, deletes
+the old sidecar, moves the three data files and then the new sidecar into place. If it stops before
+the old sidecar is deleted, the old result is complete; later, the result has no sidecar and is
+incomplete. Two runs must not write the same result at the same time.
+
 Running in Docker
 -----------------
 
 The Docker image (see the README) has ``dirconn-bids`` as its entrypoint, so the arguments are those
-above. Mount the BIDS dataset read-only at ``/data`` and an output directory at ``/out``::
+above; for ``dirconn-graph`` add ``--entrypoint dirconn-graph``. Mount the BIDS dataset read-only at
+``/data`` and an output directory at ``/out``::
 
    docker run --rm -v /path/to/bids:/data:ro -v /path/to/out:/out \
      ghcr.io/hanweiliu-viola/dirconn:<tag> /data /out participant --participant-label 01

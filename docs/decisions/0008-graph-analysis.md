@@ -353,3 +353,229 @@ observed metrics at all densities are computed before any replicate, so an inval
   renamed, the AUC p-values were removed, and the warning kinds were checked against the new
   rules (no record changed). Seven units, run again with the new code, gave records identical to
   the converted records (all fields except the run time).
+
+## Stage G3: outputs, command line, tutorial and image
+
+Date: 2026-12-10. Status: accepted for stage G3. The rules G3-1 to G3-12 below were fixed before
+the code. They are binding for `dirconn.io.graph_derivatives`, the `dirconn-graph` command and the
+end-to-end check of functional graphs. Three details were added during the implementation, before
+any result: the formula keys of G3-3 for the metrics other than degree, strength and clustering;
+the reading rows of G3-7 (`read_connectome` reports a file that it cannot open as
+`GraphInputError`); and the psi segment length of G3-12. The last section records the result of
+G3-12.
+
+### Scope
+
+Stage G3 writes the result of `graph_test` as a derivatives dataset, adds the `dirconn-graph`
+command, `plot_null`, a tutorial, a guide for Neurodesk, the `graph` extra in the Docker image and
+an end-to-end check of functional graphs. It does not connect graph analysis to `dirconn-bids` and
+does not add a group-level analysis.
+
+### G3-1 Files and columns
+
+One result is four files in `<out>/dirconn/sub-<label>[/ses-<label>]/<datatype>/`:
+
+| File | Content |
+|---|---|
+| `*_desc-<desc>_metrics.tsv` | `GraphTestResult.table`, with the same columns in the same order (`role` is `primary` or `descriptive`) |
+| `*_desc-<desc>_nodes.tsv` | node-level metrics, rule G3-2 |
+| `*_desc-<desc>_null.nc` | `GraphTestResult.null_values`, rule G3-8 |
+| `*_desc-<desc>_metrics.json` | the sidecar, written last, rule G3-4 |
+
+`desc` is `graph` by default and contains letters and digits only, so two matrices of one
+participant can have two results (`graphSift2`). The dataset root is the root of `dirconn-bids`
+(`<out>/dirconn/`); `dataset_description.json` is written only if it does not exist.
+
+### G3-2 Node labels and node-level metrics
+
+- **Node labels** go to the sidecar field `nodes`: one entry for each node, in the order of the
+  matrix rows, with `name` and the fields `index`, `region`, `hemisphere`, `atlas`, `x`, `y`, `z`
+  that the input supplies.
+- **Node-level metrics** go to `nodes.tsv`, a long table with the columns
+  `node, metric, definition, density, value, status`. `node` is a `name` from the labels.
+- `node_metrics_by_density(graph, metrics, *, densities, binarize, normalize, length, seed)`
+  calls `node_metrics` on `threshold(graph, density=d, binarize=binarize)` for each density. These
+  are the observed graphs of `graph_test`. `seed` is the Louvain seed, as for the observed graphs
+  of `graph_test`.
+- `write_graph_result(result, node_values, *, nodes, inputs, root, entities, datatype, desc,
+  command, overwrite=False)` raises `ValueError` if the columns of `node_values` differ from the
+  columns above, if its node names differ from the names of `nodes`, or if its densities differ
+  from the density grid of `result`.
+- The command runs `read_connectome`, then `node_metrics_by_density` (fast, so a wrong metric
+  request fails before any replicate), then `graph_test`, then `write_graph_result`. The default
+  node metrics are `degree` and `clustering`. Node-level metrics have no p-value.
+
+### G3-3 Metric names and definitions
+
+A metric name in an output has one meaning only.
+
+| Requested | Undirected output | Directed output | `definition` |
+|---|---|---|---|
+| `degree` | `degree` | `in_degree`, `out_degree` (no `degree`) | the output name; the number of edges, weights not used |
+| `strength` | `strength` | `in_strength`, `out_strength` | the output name; the sum of the weights |
+| `clustering` | `clustering` | `clustering` | one of the four keys below |
+
+- `clustering_und_bin`: binary undirected graph, local clustering of Watts and Strogatz (1998).
+- `clustering_und_wei`: weighted undirected graph, Onnela et al. (2005), weights divided by the
+  largest weight.
+- `clustering_dir_bin`: binary directed graph, "total" clustering of Fagiolo (2007).
+- `clustering_dir_wei`: weighted directed graph, Fagiolo (2007), weights divided by the largest
+  weight.
+
+The same rule applies to the other metrics whose formula depends on the graph type:
+
+- `assortativity`: `assortativity_und` (Newman 2003) or `assortativity_dir_out_in` (out-degree of
+  the source and in-degree of the target). Binary graphs only.
+- `global_efficiency`, `path_length`, `betweenness`, `modularity` and `community` (the node output
+  of `modularity`): `<name>_<und|dir>_<bin|wei>`. `modularity` and `community` are undirected only.
+  The settings `normalize` and `length` of a weighted graph are recorded next to the key, not in
+  it.
+
+The keys name the formulas of the "Metrics" section; no computation changes.
+`metric_definition(metric, *, directed, weighted)` returns the key, and raises `GraphMetricError`
+for a name that does not exist on the graph type (for example `degree` of a directed graph). The
+thresholded graph at each density decides the graph type (`Graph.is_binary`): with
+`binarize=True` the key always ends in `_bin`. The sidecar field `metric_definitions` gives the
+key of each graph-level metric of `metrics.tsv` at each density.
+
+### G3-4 Writing and overwriting
+
+1. If one of the four target files exists and `overwrite` is False, stop with an error. The command
+   does this check before any computation.
+2. Write `metrics.tsv`, `nodes.tsv` and `null.nc` to a staging directory
+   `.dirconn-graph-staging-<pid>-<random>/` in the target directory, and compute their SHA-256.
+3. Write the sidecar to the staging directory. Its field `files` gives the name and the SHA-256 of
+   each data file.
+4. Delete the old sidecar at the target, if there is one. The old result is then incomplete.
+5. Move the three data files to the target with `os.replace`.
+6. Move the sidecar to the target with `os.replace`.
+7. Delete the staging directory (`finally`).
+
+If a step before step 4 fails, the old result stays complete. If a step from 4 to 6 fails, the
+target has no sidecar and the result is incomplete. An old sidecar never marks new data files as
+complete. Two processes must not write the same target at the same time.
+
+### G3-5 Input files
+
+The sidecar field `inputs` has the entries `matrix`, `labels` and `lut`. Each entry is null or has
+`path` (as given), `resolved` (absolute path) and `sha256`.
+
+### G3-6 Data type
+
+`datatype` has no default, in the command and in `write_graph_result`. A connectome file can come
+from DWI, fMRI, EEG or MEG, and the matrix does not tell which. The value must be a data type of
+BIDS 1.9.0: `anat`, `beh`, `dwi`, `eeg`, `fmap`, `func`, `ieeg`, `meg`, `micr`, `motion`, `mrs`,
+`nirs`, `perf`, `pet`. dirconn does not compare `datatype` with `kind`.
+
+### G3-7 Errors of the command
+
+Each stage catches only its expected exceptions. Other exceptions are errors in the program and
+show their traceback.
+
+| Stage | Caught | Exit code | Message |
+|---|---|---|---|
+| arguments | argparse | 2 | argparse |
+| target check | (no exception: the files exist) | 1 | the existing files, and `--overwrite` |
+| reading | `GraphInputError`, around `read_connectome` only (it also reports a file that it cannot open) | 1 | the message of the exception |
+| reading | `OSError`, `UnicodeDecodeError` (a file that is not UTF-8), around `read_connectome` only | 1 | `cannot read <file>: <reason>` |
+| computation | `GraphInputError`, `GraphMetricError`, `NullModelError`, `ImportError` (from `require_networkx`), around `node_metrics_by_density` and `graph_test` only | 1 | the message of the exception |
+| writing | `OSError`, around `write_graph_result` only | 1 | `cannot write <path>: <reason>` |
+
+`ValueError`, `KeyError` and `TypeError` are not caught. A `DirconnWarning` is printed to standard
+error and copied to the sidecar field `warnings`.
+
+### G3-8 The null file and the AUC
+
+`null.nc` holds `null_values` only (dims `metric, density, replicate`; `engine="netcdf4"`,
+`format="NETCDF4"`, as `dirconn.io.netcdf`). `null_auc` is not stored. It is rebuilt from
+`null_values` with this rule, which the sidecar field `auc_rule` repeats:
+
+- order: ascending `density` (the grid of `graph_test` is strictly increasing);
+- integral: trapezoid, `sum((d[k+1] - d[k]) * (v[k] + v[k+1]) / 2)`;
+- NaN: if a replicate is NaN at one density or more, its AUC is NaN. No interpolation, and no
+  density is left out.
+
+### G3-9 Reproducing the diagnostics
+
+The table `diagnostics` (one row for each replicate) is not written. The sidecar field `reproduce`
+holds what rebuilds it:
+
+- pilot replicate `q` (0 to 19) of level `L` at density `d`: `pilot_rng(seed, L, q, d)`, spawn key
+  `(PILOT_KEY, L, q, round(d * 10**6))`;
+- main replicate `r` at density `d`: `null_rng(seed, r, d)`, spawn key
+  `(NULL_KEY, r, round(d * 10**6))`;
+- both start from the thresholded observed graph at `d`; after the swaps, the same generator gives
+  the Louvain seed `int(rng.integers(2**32))`. The Louvain seed of an observed graph is `seed`;
+- the constants `PILOT_KEY`, `NULL_KEY`, `DENSITY_KEY_SCALE`, the pilot levels, 20 pilot
+  replicates for each level and the reference level;
+- the flag `unmixed` of a main replicate uses `d1_ref` of the pilot run, which is in the sidecar
+  field `mixing`.
+
+The input files (checked with their SHA-256), all arguments of `read_connectome` and `graph_test`,
+and the software versions of G3-10 are also needed. `pilot_rng` is exported from `dirconn.graph`.
+
+### G3-10 Software
+
+The sidecar field `software` gives the versions of Python, dirconn, numpy, scipy, pandas, xarray,
+networkx (null if it is not installed), the netCDF4 package, the netCDF-C library and the HDF5
+library it uses, and the platform string.
+
+### G3-11 Tutorial and figures
+
+- `examples/plot_19_graph_structural.py` uses a synthetic spatially embedded network. The text
+  reports the p-values of the run. It does not say in advance that a test rejects. It says that a
+  rejection shows that the observed graph differs from degree-preserving random graphs, that this
+  result alone cannot separate spatial structure from topological structure, and that the result
+  depends on the number of nodes, the decay of the weights and the noise. The `geometry` null
+  model comes in stage G5.
+- `network_graph` and `region_values` do not change. `network_graph` needs a `Connectivity`, and a
+  surface map needs a display.
+
+### G3-12 End-to-end check of functional graphs
+
+The check measures the recovery of the hub, not the recovery of all edges.
+
+- **Truth.** `cuneus-rh` (the hub) drives `precuneus-rh`, `insula-rh`, `lingual-rh` and
+  `pericalcarine-rh`, each with `strength=0.4` and `delay_ms=10.0`. Oscillator dynamics: hub
+  10 Hz, targets 15, 20, 25 and 30 Hz. `simulate(sfreq=100.0, n_times=12000, seed=s,
+  snr_db=10.0, n_background=0, node_scale="unit")`, then `roi_observations(snr_db=10.0,
+  seed=s + 1)`, as tutorial 1 (120 s). Seeds `s = 0, ..., 49`.
+- **Hub out-degree recovery (gc).** `dirconn.gc(data, order="bic")`, `Graph.from_connectivity`
+  (rule R1), `threshold(density=0.20)` (4 of 20 edges). Success: the node with the largest
+  out-degree is unique and is the hub. A tie is a failure. The check does not ask whether the four
+  edges are the true edges.
+- **Hub direction recovery (psi).** `dirconn.psi(data, bands=[(1.0, 49.0)], segment_length=2.0)`
+  (the full frequency range in one band; 2 s segments, as tutorials 9 and 10),
+  `Graph.from_connectivity` (rule R2), no thresholding. Success: each of the four true pairs has
+  the edge from the hub to the target. The check does not ask whether other pairs have edges.
+  The first version of this rule had no `segment_length`. psi has no default for it, so the first
+  attempt stopped with an error before any result; 2 s was then set, before the first result.
+- **Criterion.** The lower limit of the Clopper–Pearson 95 % interval of the success count is at
+  least 0.8, that is at least 46 of 50.
+- The truth, the seeds and the criterion are fixed before the first run. If a check fails, the
+  failure is reported; the settings do not change.
+
+### Result of 2026-12-10: the psi check is an expected failure
+
+- **Result of the first run.** gc hub out-degree recovery: 50 of 50, lower limit 0.929, **pass**.
+  psi hub direction recovery: 44 of 50, lower limit 0.757, **criterion not met**. Five of the six
+  failed seeds fail on `pericalcarine-rh` (30 Hz), one on `lingual-rh` (25 Hz).
+- **Diagnostic** (post hoc, `validation/graph/psi_diagnostic/report.md`). No implementation error:
+  psi equals an independent computation from MNE cross-spectra (difference 5e-16), the frequency
+  bins (1 to 49 Hz, 0.5 Hz, ascending), the sign convention and rule R2 are correct. The cause is
+  the simulated signal: in `y(t) = a1 y(t-1) + a2 y(t-2) + 0.4 x(t-1) + e(t)` the phase of the
+  cross-spectrum is the delay plus the phase of the AR(2) polynomial of the target. Below the
+  resonance of the target, the second term cancels most of the delay slope (94 % at 10 Hz for the
+  30 Hz target). The expected psi of the four pairs from the model (0.836, 0.257, 0.091, 0.041)
+  is within 10 % of the measured medians. With the measured spread, one seed succeeds with a
+  probability of about 0.85, and 46 or more of 50 successes has a probability of about 0.13.
+- **Decision (by the project owner).** The psi benchmark does not change: same simulation, band,
+  seeds, success definition and criterion. Its test is marked `xfail(strict=True)`, and only the
+  exception that reports the unmet criterion counts as the expected failure; any other exception
+  fails the test, and a pass (XPASS) fails the run. The gc test is a normal test. Reports name the
+  psi result "XFAIL, criterion not met", never "pass". This stage adds no replacement psi
+  benchmark. An exploratory 8 to 12 Hz analysis in the diagnostic is not a criterion.
+- **Reassess when** one of these changes: the psi estimator or the cross-spectra; the simulator
+  or its AR(2) dynamics; the R2 conversion; or a new psi benchmark is designed in a later stage,
+  with its settings and criterion fixed before its first run. A strict XPASS also forces a
+  reassessment.

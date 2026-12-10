@@ -279,3 +279,11 @@ def test_the_table_columns_match_the_python_result(tmp_path):
     from dirconn.graph.testing import TABLE_COLUMNS
 
     assert list(table.columns) == list(TABLE_COLUMNS)
+
+
+def test_the_usage_page_documents_every_option():
+    text = (Path(__file__).resolve().parents[2] / "docs" / "usage.rst").read_text(encoding="utf-8")
+    options = [o for a in cli.build_parser()._actions for o in a.option_strings if o != "-h"]
+    assert "--datatype" in options
+    missing = [o for o in options if f"``{o}" not in text and o != "--help"]
+    assert not missing, f"dirconn-graph options not documented in docs/usage.rst: {missing}"

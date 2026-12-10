@@ -351,6 +351,56 @@ pooled unit of that record again. When a plan is skipped while results of its po
 an earlier run are still in place, the run logs a warning naming them; they are never deleted, and
 their ``Design.Sha256`` no longer matches the record.
 
+Graph results
+-------------
+
+``dirconn-graph`` (see :doc:`usage`) and :func:`~dirconn.io.graph_derivatives.write_graph_result`
+write one result as four files in ``OUTPUT_DIR/dirconn/sub-<label>[/ses-<label>]/<datatype>/``. The
+dataset root is the root of ``dirconn-bids``; ``dataset_description.json`` is written only if it does
+not exist. ``<desc>`` is ``graph`` unless ``--desc`` gives another value. The rules are G3-1 to G3-10
+of :doc:`decisions/0008-graph-analysis`.
+
+``*_desc-<desc>_metrics.tsv``
+   The table of :class:`~dirconn.graph.GraphTestResult`, with the same columns in the same order:
+   ``metric, density, null, role, observed, null_mean, null_sd, z, p, p_adj, p_min, n_valid,
+   status``. One ``primary`` row for each metric and density (all of them corrected together), and
+   one ``descriptive`` row for each metric: the AUC, with ``density``, ``null_sd``, ``z``, ``p``,
+   ``p_adj`` and ``p_min`` empty. A missing value is ``n/a``.
+``*_desc-<desc>_nodes.tsv``
+   Node-level metrics on the same thresholded graphs, one row for each node, metric and density:
+   ``node, metric, definition, density, value, status``. They have no p-value. ``definition`` names
+   the formula (:func:`~dirconn.graph.metric_definition`): for example ``clustering_und_bin`` or
+   ``clustering_dir_wei``. A directed graph has ``in_degree`` and ``out_degree``, never ``degree``.
+``*_desc-<desc>_null.nc``
+   ``null_values``, dims ``metric, density, replicate`` (NetCDF4, engine ``netcdf4``). The AUC of
+   each replicate is not stored: :func:`~dirconn.io.graph_derivatives.rebuild_null_auc` computes it
+   (trapezoid over ascending density; NaN if a replicate is NaN at one density or more). Do not use
+   the spread of the null AUC to test the observed AUC.
+``*_desc-<desc>_metrics.json``
+   The sidecar, written last: it marks the result as complete. Its fields:
+
+   - ``inputs``: ``path``, ``resolved`` and ``sha256`` of ``matrix``, ``labels`` and ``lut`` (null
+     when not given);
+   - ``command``, ``read_connectome``, ``graph_test``: the command line and all arguments;
+   - ``graph`` and ``nodes``: the graph type and the node labels in matrix order (``index``,
+     ``name``, and ``region``, ``hemisphere``, ``atlas``, ``x``, ``y``, ``z`` in metres when known);
+   - ``metric_definitions`` and ``metric_settings``: the formula key of each graph-level metric at
+     each density, and ``normalize`` and ``length``;
+   - ``mixing``: the mixing diagnostics of each density; ``warnings``: the warning texts;
+   - ``auc_rule``: the rule above; ``reproduce``: the random streams, constants and inputs that
+     rebuild the per-replicate diagnostics, which are not written;
+   - ``files``: name and SHA-256 of the three data files, and the NetCDF engine and format;
+   - ``software``: the versions of Python, dirconn, numpy, scipy, pandas, xarray, networkx,
+     netCDF4, the netCDF-C and HDF5 libraries, and the platform.
+
+To draw a node-level value on the cortex, select one metric and one density and pass a
+``{name: value}`` mapping to :func:`~dirconn.viz.region_values`; the node names must end in ``-lh``
+or ``-rh``::
+
+    nodes = read_graph_table(path)
+    values = nodes.query("metric == 'degree' and density == 0.2").set_index("node")["value"]
+    region_values(values)
+
 The report and the methods text
 -------------------------------
 

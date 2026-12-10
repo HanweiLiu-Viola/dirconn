@@ -8,6 +8,21 @@ All notable changes to dirconn are listed here. The format follows
 
 ### Added
 
+- Graph analysis, `dirconn.graph` (`pip install dirconn[graph]`): a `Graph` from a `Connectivity`
+  result (`Graph.from_connectivity`, explicit conversion rules) or from a matrix file
+  (`dirconn.io.connectome.read_connectome`, for example the CSV of MRtrix3 `tck2connectome`);
+  `threshold`, graph-level and node-level metrics (`graph_metrics`, `node_metrics`,
+  `node_metrics_by_density`) with one formula key per output (`metric_definition`); a
+  degree-preserving null model (`null_replicate`) and `graph_test`, one test per metric and density
+  with an FDR correction over all of them and the AUC as a descriptive value. The Type I calibration
+  is in `docs/graph_validation.md`; the decisions are in ADR 0008.
+- The `dirconn-graph` command: reads one matrix, tests it and writes four files
+  (`_metrics.tsv`, `_nodes.tsv`, `_null.nc`, `_metrics.json`) to the derivatives dataset; the
+  sidecar is written last, with the SHA-256 of the inputs and outputs and the software versions.
+  `--seed`, `--metrics`, `--participant-label`, `--datatype` and `-o` are required.
+- `dirconn.viz.plot_null`, tutorial 19 (graph metrics of a structural network), the page
+  "Structural connectomes from Neurodesk", and the `graph` extra in the Docker image (networkx
+  3.6.1).
 - The `acq` entity: recordings that differ only in `acq-` (for example `acq-MedOff` and
   `acq-MedOn`) are separate units, derivative file names carry `acq-` between `task-` and `run-`,
   and the filter file accepts an `acquisition` key. Units without `acq` keep their file names.
