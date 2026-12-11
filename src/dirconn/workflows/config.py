@@ -745,6 +745,12 @@ def load_config(path: Path | None) -> PipelineConfig:
     PipelineConfig
         The validated configuration. Sub-tables of ``[estimation]`` that are not declared fields
         (``[estimation.gc]``) become ``estimation.params``.
+
+    Notes
+    -----
+    The top-level ``[group]`` table is dropped before validation: it configures the group level
+    (`dirconn.workflows.group_config.load_group_config`), so one file can serve both levels. It
+    enters neither `config_hash` nor `analysis_hash`. Every other unknown key is an error.
     """
     if path is None:
         text = (
@@ -754,7 +760,9 @@ def load_config(path: Path | None) -> PipelineConfig:
         )
     else:
         text = Path(path).read_text(encoding="utf-8")
-    return PipelineConfig.model_validate(tomllib.loads(text))
+    data = tomllib.loads(text)
+    data.pop("group", None)
+    return PipelineConfig.model_validate(data)
 
 
 def _parse_scalar(text: str) -> Any:

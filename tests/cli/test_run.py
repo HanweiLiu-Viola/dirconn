@@ -20,6 +20,7 @@ from dirconn.methods.registry import REGISTRY
 from dirconn.reports import assemble
 from dirconn.workflows import participant
 from dirconn.workflows.config import config_hash, load_config
+from dirconn.workflows.group_config import group_config_hash, load_group_config
 from dirconn.workflows.log import close_logging
 
 # Order 3 is deliberately too low for the fixture; the model-fit warnings are expected.
@@ -179,6 +180,41 @@ def test_validate_config_subcommand(tmp_path: Path):
 
     proc = _cli("validate-config", tmp_path / "missing.toml")
     assert proc.returncode == 2
+
+
+GROUP_SECTION = """
+[group]
+conditions = ["MedOff", "MedOn"]
+
+[[group.matrix]]
+name = "gcMatrix"
+measure = "gc"
+band = "beta"
+nodes = "all"
+tests = ["MedOn-MedOff"]
+correction = "fdr_bh"
+exploratory = true
+"""
+
+
+def test_validate_config_reports_the_group_section(tmp_path: Path):
+    good = _write_config(tmp_path, TEST_CONFIG + GROUP_SECTION)
+    proc = _cli("validate-config", good)
+    assert proc.returncode == 0, proc.stderr
+    lines = proc.stdout.strip().splitlines()
+    assert len(lines) == 2
+    assert lines[0] == f"OK {config_hash(load_config(good))}"
+    assert lines[1].startswith("OK group ")
+    assert lines[1] == f"OK group {group_config_hash(load_group_config(good)[0])}"
+
+    bad = _write_config(
+        tmp_path, TEST_CONFIG + GROUP_SECTION.replace("MedOn-MedOff", "MedX-MedOff")
+    )
+    proc = _cli("validate-config", bad)
+    assert proc.returncode == 2
+    assert proc.stdout == ""
+    assert "dirconn-bids: error: " in proc.stderr
+    assert "MedX" in proc.stderr
 
 
 def test_list_methods_subcommand_lists_fifteen_methods():
