@@ -10,6 +10,7 @@ import pytest
 from dirconn.workflows.group_config import (
     GroupConfig,
     GroupConfigError,
+    exclude_nodes_path,
     group_config_hash,
     load_group_config,
     parse_test,
@@ -111,11 +112,18 @@ def test_reproduction_config_loads(tmp_path: Path):
     assert len(group_config_hash(cfg)) == 16
 
 
-@pytest.mark.parametrize("field", ["band", "hemispheres", "exploratory", "correction"])
+@pytest.mark.parametrize("field", list(FAMILY))
 def test_every_family_field_is_required(field: str):
     family = {k: v for k, v in FAMILY.items() if k != field}
-    with pytest.raises(pydantic.ValidationError, match=field):
+    with pytest.raises(pydantic.ValidationError, match=rf"family\.0\.{field}\s+Field required"):
         GroupConfig.model_validate({"conditions": CONDITIONS, "family": [family]})
+
+
+@pytest.mark.parametrize("field", list(MATRIX))
+def test_every_matrix_field_is_required(field: str):
+    matrix = {k: v for k, v in MATRIX.items() if k != field}
+    with pytest.raises(pydantic.ValidationError, match=rf"matrix\.0\.{field}\s+Field required"):
+        GroupConfig.model_validate({"conditions": CONDITIONS, "matrix": [matrix]})
 
 
 def _bad_configs() -> list[tuple[str, dict[str, object]]]:
@@ -130,10 +138,38 @@ def _bad_configs() -> list[tuple[str, dict[str, object]]]:
         ("alpha", group(alpha=1.0)),
         ("at least one", {"conditions": list(CONDITIONS)}),
         ("ssgcNet", group(family=[{**FAMILY, "measures": ["ssgcNet", "net(ssgc)"]}])),
+        # repeated entries within one block (Ruling 5)
+        *[
+            (rf"directionTrgc: {field} has repeated entries \['{entry}'\]", data)
+            for field, entry, data in [
+                ("measures", "ssgc", group(family=[{**FAMILY, "measures": ["ssgc", "ssgc"]}])),
+                ("sources", "M1", group(family=[{**FAMILY, "sources": ["M1", "SMA", "M1"]}])),
+                ("targets", "STN", group(family=[{**FAMILY, "targets": ["STN", "STN"]}])),
+                ("tests", "zero:MedOff", group(family=[{**FAMILY, "tests": ["zero:MedOff"] * 2}])),
+            ]
+        ],
+        (
+            r"trgcMatrix: tests has repeated entries \['MedOn-MedOff'\]",
+            group(matrix=[{**MATRIX, "tests": ["MedOn-MedOff", "MedOn-MedOff"]}]),
+        ),
+        (
+            r"trgcMatrix: nodes has repeated entries \['x'\]",
+            group(matrix=[{**MATRIX, "nodes": ["x", "y", "x"]}]),
+        ),
+        # empty strings (Ruling 7, M4)
+        ("family.0.band", group(family=[{**FAMILY, "band": ""}])),
+        ("family.0.name", group(family=[{**FAMILY, "name": ""}])),
+        ("family.0.sources.0", group(family=[{**FAMILY, "sources": [""]}])),
+        ("family.0.targets.0", group(family=[{**FAMILY, "targets": [""]}])),
+        ("family.0.measures.0", group(family=[{**FAMILY, "measures": [""]}])),
+        ("family.0.tests.0", group(family=[{**FAMILY, "tests": [""]}])),
+        ("matrix.0.band", group(matrix=[{**MATRIX, "band": ""}])),
+        ("matrix.0.measure", group(matrix=[{**MATRIX, "measure": ""}])),
+        ("matrix.0.nodes", group(matrix=[{**MATRIX, "nodes": ["x", ""]}])),
     ]
 
 
-@pytest.mark.parametrize(("message", "data"), _bad_configs(), ids=lambda v: str(v)[:20])
+@pytest.mark.parametrize(("message", "data"), _bad_configs(), ids=[m for m, _ in _bad_configs()])
 def test_names_and_tests_are_checked(message: str, data: dict[str, object]):
     with pytest.raises(pydantic.ValidationError, match=message):
         GroupConfig.model_validate(data)
@@ -185,12 +221,35 @@ exploratory = true
 """
     cfg, ignored = load_group_config(_write(tmp_path, text))
     assert ignored == ["design", "estimation"]
-    assert cfg.exclude_nodes is not None
-    assert cfg.exclude_nodes.is_absolute()
-    assert cfg.exclude_nodes == (tmp_path / "ex.tsv").resolve()
+    # stored as written (Ruling 6); the helper resolves it against the file's directory
+    assert cfg.exclude_nodes == Path("ex.tsv")
+    resolved = exclude_nodes_path(cfg, tmp_path / "config.toml")
+    assert resolved is not None and resolved.is_absolute()
+    assert resolved == (tmp_path / "ex.tsv").resolve()
     assert cfg.matrix[0].nodes == "all"
+    absolute = cfg.model_copy(update={"exclude_nodes": (tmp_path / "abs.tsv").resolve()})
+    assert exclude_nodes_path(absolute, Path("elsewhere") / "c.toml") == absolute.exclude_nodes
+    assert exclude_nodes_path(cfg.model_copy(update={"exclude_nodes": None}), tmp_path) is None
+
+
+def test_group_config_hash_does_not_depend_on_the_file_location(tmp_path: Path):
+    text = REPRODUCTION_TOML
+    first, second = tmp_path / "a", tmp_path / "b" / "c"
+    second.mkdir(parents=True)
+    first.mkdir()
+    cfg_a, _ = load_group_config(_write(first, text))
+    cfg_b, _ = load_group_config(_write(second, text))
+    assert group_config_hash(cfg_a) == group_config_hash(cfg_b)
+    assert exclude_nodes_path(cfg_a, first / "config.toml") != exclude_nodes_path(
+        cfg_b, second / "config.toml"
+    )
 
 
 def test_missing_group_section(tmp_path: Path):
     with pytest.raises(GroupConfigError, match=r"\[group\]"):
         load_group_config(_write(tmp_path, '[estimation]\nmethods = ["gc"]\n'))
+
+
+def test_group_key_that_is_not_a_table(tmp_path: Path):
+    with pytest.raises(GroupConfigError, match="'group' must be a table"):
+        load_group_config(_write(tmp_path, "group = 3\n"))

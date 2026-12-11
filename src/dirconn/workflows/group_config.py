@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_serializer, field_validator, model_validator
 
 from dirconn.workflows.config import _BIDS_LABEL, _digest, _null_sentinel, _Section
 from dirconn.workflows.measures import parse_measure
@@ -39,6 +39,7 @@ __all__ = [
     "GroupConfigError",
     "MatrixConfig",
     "TestSpec",
+    "exclude_nodes_path",
     "group_config_hash",
     "load_group_config",
     "parse_test",
@@ -48,6 +49,23 @@ _ZERO = re.compile(r"zero:([A-Za-z0-9]+)")
 _DIFF = re.compile(r"([A-Za-z0-9]+)-([A-Za-z0-9]+)")
 
 Correction = Literal["fdr_bh", "holm", "bonferroni", "none"]
+#: A string that must not be empty.
+_Text = Annotated[str, Field(min_length=1)]
+
+
+def _no_repeats(value: Any, info: ValidationInfo) -> Any:
+    """Refuse a tuple with repeated entries; the message names the block and the entries."""
+    if isinstance(value, tuple):
+        seen: set[str] = set()
+        repeated: list[str] = []
+        for entry in value:
+            if entry in seen and entry not in repeated:
+                repeated.append(entry)
+            seen.add(entry)
+        if repeated:
+            name = info.data.get("name", "?")
+            raise ValueError(f"{name}: {info.field_name} has repeated entries {repeated}.")
+    return value
 
 
 class GroupConfigError(ValueError):
@@ -142,31 +160,38 @@ class FamilyConfig(_Section):
         Name of the family, a BIDS label (letters and digits); unique among families and
         matrices.
     measures : tuple of str
-        Measures (see `dirconn.workflows.measures.parse_measure`); at least one.
+        Measures (see `dirconn.workflows.measures.parse_measure`); at least one, no repeats.
     band : str
         Frequency band of the participant results.
     sources, targets : tuple of str
-        Source and target regions; at least one each.
+        Source and target regions; at least one each, no repeats.
     hemispheres : {"ipsilateral", "contralateral", "none"}
         Node pairs that enter a region pair: same hemisphere, opposite hemispheres, or nodes
         without a hemisphere.
     tests : tuple of str
-        Tests (see `parse_test`); at least one.
+        Tests (see `parse_test`); at least one, no repeats.
     correction : {"fdr_bh", "holm", "bonferroni", "none"}
         Multiple-comparison correction within each correction family.
     exploratory : bool
         Whether the family is exploratory (reported as such).
+
+    Notes
+    -----
+    No string may be empty. A repeated source or target would count a hypothesis twice in its
+    correction family; a repeated measure or test would make two families with one identifier.
     """
 
-    name: str
-    measures: tuple[str, ...] = Field(min_length=1)
-    band: str
-    sources: tuple[str, ...] = Field(min_length=1)
-    targets: tuple[str, ...] = Field(min_length=1)
+    name: _Text
+    measures: tuple[_Text, ...] = Field(min_length=1)
+    band: _Text
+    sources: tuple[_Text, ...] = Field(min_length=1)
+    targets: tuple[_Text, ...] = Field(min_length=1)
     hemispheres: Literal["ipsilateral", "contralateral", "none"]
-    tests: tuple[str, ...] = Field(min_length=1)
+    tests: tuple[_Text, ...] = Field(min_length=1)
     correction: Correction
     exploratory: bool
+
+    _check_repeats = field_validator("measures", "sources", "targets", "tests")(_no_repeats)
 
 
 class MatrixConfig(_Section):
@@ -185,22 +210,29 @@ class MatrixConfig(_Section):
     band : str
         Frequency band of the participant results.
     nodes : tuple of str or "all"
-        Node labels in panel order, at least two; ``"all"`` takes the nodes of the results.
+        Node labels in panel order, at least two, no repeats; ``"all"`` takes the nodes of the
+        results.
     tests : tuple of str
-        Tests (see `parse_test`); at least one.
+        Tests (see `parse_test`); at least one, no repeats.
     correction : {"fdr_bh", "holm", "bonferroni", "none"}
         Multiple-comparison correction within each correction family.
     exploratory : bool
         Whether the matrix is exploratory (reported as such).
+
+    Notes
+    -----
+    No string may be empty.
     """
 
-    name: str
-    measure: str
-    band: str
-    nodes: tuple[str, ...] | Literal["all"]
-    tests: tuple[str, ...] = Field(min_length=1)
+    name: _Text
+    measure: _Text
+    band: _Text
+    nodes: tuple[_Text, ...] | Literal["all"]
+    tests: tuple[_Text, ...] = Field(min_length=1)
     correction: Correction
     exploratory: bool
+
+    _check_repeats = field_validator("tests", "nodes")(_no_repeats)
 
     @field_validator("nodes")
     @classmethod
@@ -220,8 +252,10 @@ class GroupConfig(_Section):
     conditions : tuple of (str, str)
         The two conditions of the paired design, distinct BIDS labels (letters and digits).
     exclude_nodes : Path or None
-        Table of nodes to leave out, or ``None``. `load_group_config` resolves a relative path
-        against the directory of the configuration file.
+        Table of nodes to leave out, or ``None``. The path is kept as written in the file: a
+        relative path is relative to the directory of the configuration file, and
+        `exclude_nodes_path` resolves it. It enters `group_config_hash` as written (with ``/``
+        separators), so the hash does not depend on where the file is.
     condition_order_randomised : bool
         Whether the order of the two conditions was randomised across subjects (reported).
     alpha : float
@@ -261,6 +295,10 @@ class GroupConfig(_Section):
     @classmethod
     def _null_path(cls, value: Any) -> Any:
         return _null_sentinel(value)
+
+    @field_serializer("exclude_nodes", when_used="json")
+    def _posix_path(self, value: Path | None) -> str | None:
+        return None if value is None else value.as_posix()
 
     @model_validator(mode="after")
     def _check(self) -> GroupConfig:
@@ -312,15 +350,14 @@ def load_group_config(path: Path) -> tuple[GroupConfig, list[str]]:
     Returns
     -------
     GroupConfig
-        The validated section. A relative ``exclude_nodes`` is resolved against the directory
-        of ``path``.
+        The validated section. ``exclude_nodes`` stays as written; see `exclude_nodes_path`.
     list of str
         The other top-level sections and keys of the file, sorted; the group level ignores them.
 
     Raises
     ------
     GroupConfigError
-        If the file has no ``[group]`` table.
+        If the file has no ``[group]`` table, or a top-level ``group`` key that is not a table.
     ValueError
         For a TOML syntax error, or pydantic's ``ValidationError`` (a ``ValueError`` subclass)
         for an invalid section.
@@ -329,16 +366,40 @@ def load_group_config(path: Path) -> tuple[GroupConfig, list[str]]:
     """
     path = Path(path)
     data = tomllib.loads(path.read_text(encoding="utf-8"))
-    section = data.get("group")
-    if not isinstance(section, dict):
+    if "group" not in data:
         raise GroupConfigError(
             f"{path} has no [group] table; the group level reads its tests from [group]."
         )
+    section = data["group"]
+    if not isinstance(section, dict):
+        raise GroupConfigError(
+            f"{path}: 'group' must be a table ([group]), got {type(section).__name__}."
+        )
     cfg = GroupConfig.model_validate(section)
-    if cfg.exclude_nodes is not None and not cfg.exclude_nodes.is_absolute():
-        resolved = (path.parent / cfg.exclude_nodes).resolve()
-        cfg = cfg.model_copy(update={"exclude_nodes": resolved})
     return cfg, sorted(key for key in data if key != "group")
+
+
+def exclude_nodes_path(cfg: GroupConfig, config_path: Path) -> Path | None:
+    """Return the path of the ``exclude_nodes`` table, resolved for reading.
+
+    Parameters
+    ----------
+    cfg : GroupConfig
+        The group configuration.
+    config_path : Path
+        The configuration file ``cfg`` was loaded from.
+
+    Returns
+    -------
+    Path or None
+        ``None`` when ``exclude_nodes`` is not set; an absolute path as written; a relative
+        path resolved against the directory of ``config_path``.
+    """
+    if cfg.exclude_nodes is None:
+        return None
+    if cfg.exclude_nodes.is_absolute():
+        return cfg.exclude_nodes
+    return (Path(config_path).parent / cfg.exclude_nodes).resolve()
 
 
 def group_config_hash(cfg: GroupConfig) -> str:
