@@ -90,7 +90,8 @@ def signed_rank_test(x: ArrayLike, *, min_n: int = 5) -> SignedRankResult:
         One-dimensional paired differences (or values tested against 0). Non-finite values are
         dropped first.
     min_n : int
-        Smallest number of finite differences that is tested. Below it only ``n`` is reported.
+        Smallest number of finite differences that is tested, at least 1. Below it only ``n``
+        is reported.
 
     Returns
     -------
@@ -99,6 +100,8 @@ def signed_rank_test(x: ArrayLike, *, min_n: int = 5) -> SignedRankResult:
         descriptive statistics. See the module docstring for the choice of ``method`` and for
         the case where all differences are 0.
     """
+    if min_n < 1:
+        raise ValueError(f"min_n must be at least 1, got {min_n}.")
     values = np.asarray(x, dtype=float)
     if values.ndim != 1:
         raise ValueError(f"x must be one-dimensional, got shape {values.shape}.")

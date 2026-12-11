@@ -63,6 +63,8 @@ def test_exact_branch_matches_the_hand_test_bitwise():
     assert result.n_ties == 0
     for field in ("p", "rbc", "median", "q1", "q3", "mean"):
         assert getattr(result, field) == hand[field], field
+    # non-finite values are dropped before anything else, so every field is unchanged
+    assert signed_rank_test(np.r_[x[:10], np.nan, np.inf, -np.inf, x[10:]]) == result
 
 
 def test_zeros_choose_the_asymptotic_branch():
@@ -72,8 +74,14 @@ def test_zeros_choose_the_asymptotic_branch():
     assert result.n_zero == 2
     assert result.n_ties == 0
     assert result.method == "asymptotic"
-    expected_p = wilcoxon(x, method="asymptotic", **PINNED).pvalue
-    assert result.p == expected_p
+    direct = wilcoxon(x, method="asymptotic", **PINNED)
+    assert result.p == direct.pvalue
+    assert result.statistic == direct.statistic
+    # descriptives on all 7 values, zeros included (the median of the non-zero values is 1.5)
+    assert result.median == 0.7
+    assert result.q1 == np.percentile(x, 25)
+    assert result.q3 == np.percentile(x, 75)
+    assert result.mean == np.mean(x)
     # rbc by definition, on the 5 non-zero values only: ranks of |x| are
     # 0.2 -> 1, 0.7 -> 2, 1.5 -> 3, 2.1 -> 4, 3.3 -> 5; (14 - 1) / 15
     nz = np.array([1.5, -0.2, 2.1, 3.3, 0.7])
@@ -108,6 +116,13 @@ def test_fewer_than_five_reports_only_n():
     assert result.method is None
     assert result.n_zero is None
     assert result.n_ties is None
+
+
+def test_invalid_arguments_are_refused():
+    with pytest.raises(ValueError, match="min_n"):
+        signed_rank_test([], min_n=0)
+    with pytest.raises(ValueError, match="one-dimensional"):
+        signed_rank_test(np.ones((2, 5)))
 
 
 def test_all_zero_differences_have_no_p():
