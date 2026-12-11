@@ -184,14 +184,17 @@ def measure_values(m: Measure, edges: pd.DataFrame, band: str) -> pd.Series:
     pandas.Series
         Float values indexed by a ``(source, target)`` MultiIndex, one entry per row of the band,
         in table order, named ``m.label``. ``<desc>`` gives ``v[s, t]``, ``<desc>:reverse`` gives
-        ``v[t, s]`` and ``net(<desc>)`` gives ``v[s, t] - v[t, s]``; a pair whose reverse pair
-        is not in the table is NaN for ``:reverse`` and ``net()``.
+        ``v[t, s]`` and ``net(<desc>)`` gives ``v[s, t] - v[t, s]``. A NaN value (``n/a`` in
+        the table) stays NaN.
 
     Raises
     ------
     ValueError
         If the table is time-resolved (has a ``time`` column), does not contain ``band``, or has
-        the same ``(source, target)`` pair twice in ``band``.
+        the same ``(source, target)`` pair twice in ``band``; for ``:reverse`` and ``net()``,
+        also if a row ``(s, t)`` of ``band`` has no row ``(t, s)``. A table written by
+        `dirconn.io.derivatives.write_result` holds every ordered pair, so such a table is
+        damaged.
     """
     if "time" in edges.columns:
         raise ValueError(
@@ -220,6 +223,14 @@ def measure_values(m: Measure, edges: pd.DataFrame, band: str) -> pd.Series:
         [index.get_level_values("target"), index.get_level_values("source")],
         names=["source", "target"],
     )
+    missing = ~swapped.isin(index)
+    if missing.any():
+        s, t = index[missing][0]
+        raise ValueError(
+            f"Measure {m.text!r}: the edge table of {m.desc!r} has ({s}, {t}) but not "
+            f"({t}, {s}) in band {band!r}; an edge table holds every ordered pair, so it is "
+            "damaged."
+        )
     backward = pd.Series(forward.reindex(swapped).to_numpy(), index=index, name=m.label)
     if m.kind == "reverse":
         return backward

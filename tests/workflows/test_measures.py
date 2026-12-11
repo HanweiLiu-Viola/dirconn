@@ -49,10 +49,26 @@ def test_plain_reverse_net_directions() -> None:
     assert reverse[("a", "b")] == 0.25
     assert net[("a", "b")] == 0.75
     assert net[("b", "a")] == -0.75
+    assert reverse[("c", "b")] == 3.0
+    assert net[("a", "c")] == 2.5
+    assert net[("c", "b")] == -3.0
     # Every ordered pair of the band is covered.
     for series in (plain, reverse, net):
         assert set(series.index) == set(_VALUES)
         assert series.index.names == ["source", "target"]
+    # Damaged tables are refused: a missing band, a doubled pair, a missing reverse row.
+    with pytest.raises(ValueError, match="band 'gamma' is not in the edge table"):
+        measure_values(parse_measure("ssgc"), edges, "gamma")
+    doubled = pd.concat([edges, edges.iloc[[0]]], ignore_index=True)
+    with pytest.raises(ValueError, match="more than once"):
+        measure_values(parse_measure("ssgc"), doubled, "beta")
+    no_ba = edges.loc[~((edges.source == "b") & (edges.target == "a"))]
+    for text in ("ssgc:reverse", "net(ssgc)"):
+        with pytest.raises(ValueError, match=r"has \(a, b\) but not \(b, a\) in band 'beta'"):
+            measure_values(parse_measure(text), no_ba, "beta")
+    # A NaN value in a row that exists stays NaN.
+    nan_ba = edges.assign(value=edges.value.where(~((edges.source == "b") & (edges.target == "a"))))
+    assert pd.isna(measure_values(parse_measure("net(ssgc)"), nan_ba, "beta")[("a", "b")])
 
 
 def test_net_is_refused_for_antisymmetric_or_undirected_results() -> None:
@@ -64,7 +80,7 @@ def test_net_is_refused_for_antisymmetric_or_undirected_results() -> None:
     with pytest.raises(ValueError, match="undirected"):
         check_measure(parse_measure("coh:reverse"), undirected)
     magnitude = {"Directed": True, "Antisymmetric": False, "ValueIsMagnitude": True}
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="magnitudes of complex values"):
         check_measure(parse_measure("net(gpdc)"), magnitude)
 
 
