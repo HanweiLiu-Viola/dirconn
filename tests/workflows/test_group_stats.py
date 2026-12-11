@@ -1,4 +1,5 @@
-"""Subject values and hemisphere pooling of the group level (``dirconn.workflows.group_stats``)."""
+"""Group statistics of ``dirconn.workflows.group_stats``: subject values, hemisphere pooling,
+families with per-family correction, and matrix panels."""
 
 from __future__ import annotations
 
@@ -9,12 +10,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy.stats import wilcoxon
 
+from dirconn.stats.correction import holm
 from dirconn.workflows.group_config import parse_test
 from dirconn.workflows.group_inputs import GroupInputError, collect_group_inputs
 from dirconn.workflows.group_stats import (
+    MATRIX_COLUMNS,
+    STATS_COLUMNS,
     SUBJECT_COLUMNS,
     VALUE_COLUMNS,
+    family_stats,
+    matrix_panels,
     read_exclusions,
     region_values,
     subject_table,
@@ -646,3 +653,577 @@ def test_subject_table_to_test_vector(tmp_path):
     on = np.mean([_value("", "MedOn", "M1-L", "STN-L"), _value("", "MedOn", "M1-R", "STN-R")])
     assert vector.to_dict() == {"sub-01": on - off, "sub-02": on - off}
     assert excluded == {}
+
+
+# --- Hand references (the reproduction baseline) ---
+#
+# Copied from dirconn-dev, branch analysis/meg-stn-rest-beta, analysis/ds004998_rest_beta/:
+# - 03_group_stats.py: `bh` verbatim; `test` verbatim, renamed `_hand_test` so that pytest does
+#   not collect it.
+# - 06_matrix_stats.py: `place` and `cell_stats` verbatim. Their module constants `ORDER` and
+#   `LOW_COVERAGE` are the test-local constants below (the 8 nodes of the matrix fixture and its
+#   one exclusion); `gs.test` and `gs.bh` (03 imported as `gs`) are `_hand_test` and `bh`.
+
+ORDER = ["M1-L", "SMA-L", "PFC-L", "M1-R", "SMA-R", "PFC-R", "STN-L", "STN-R"]
+LOW_COVERAGE = {("sub-03", "SMA-L")}
+
+
+def bh(p):
+    p = np.asarray(p, float)
+    out = np.full_like(p, np.nan)
+    ok = np.isfinite(p)
+    q = p[ok]
+    n = len(q)
+    if n == 0:
+        return out
+    order = np.argsort(q)
+    adj = q[order] * n / np.arange(1, n + 1)
+    adj = np.minimum.accumulate(adj[::-1])[::-1]
+    res = np.empty(n)
+    res[order] = np.minimum(adj, 1)
+    out[ok] = res
+    return out
+
+
+def _hand_test(x):
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    if n < 5:
+        return dict(n=n, median=np.nan, q1=np.nan, q3=np.nan, mean=np.nan, p=np.nan, rbc=np.nan)
+    w = wilcoxon(x, alternative="two-sided")
+    r = pd.Series(np.abs(x)).rank().to_numpy()
+    rbc = (r[x > 0].sum() - r[x < 0].sum()) / r.sum()  # matched-pairs rank-biserial
+    return dict(n=n, median=np.median(x), q1=np.percentile(x, 25), q3=np.percentile(x, 75),
+                mean=x.mean(), p=w.pvalue, rbc=rbc)  # fmt: skip
+
+
+def place(mat, names, sub):
+    out = np.full((len(ORDER), len(ORDER)), np.nan)
+    idx = [ORDER.index(n) for n in names]
+    out[np.ix_(idx, idx)] = mat
+    for s, node in LOW_COVERAGE:
+        if s == sub:
+            k = ORDER.index(node)
+            out[k, :] = np.nan
+            out[:, k] = np.nan
+    np.fill_diagonal(out, np.nan)
+    return out
+
+
+def cell_stats(stack):
+    n = len(ORDER)
+    med = np.full((n, n), np.nan)
+    p = np.full((n, n), np.nan)
+    r = np.full((n, n), np.nan)
+    cnt = np.zeros((n, n), int)
+    for i in range(n):
+        for j in range(i + 1, n):
+            t = _hand_test(stack[:, i, j])
+            med[i, j], p[i, j], r[i, j], cnt[i, j] = t["median"], t["p"], t["rbc"], t["n"]
+            med[j, i], p[j, i], r[j, i], cnt[j, i] = -t["median"], t["p"], -t["rbc"], t["n"]
+    iu = np.triu_indices(n, 1)
+    q = np.full((n, n), np.nan)
+    q[iu] = bh(p[iu])
+    q.T[iu] = q[iu]
+    return med, p, q, r, cnt
+
+
+# --- Families (family_stats) ---
+
+STATS_PLAN = [
+    "family_id",
+    "family",
+    "index",
+    "family_size",
+    "side",
+    "measure",
+    "test",
+    "hypothesis",
+    "source_region",
+    "target_region",
+    "source",
+    "target",
+    "n",
+    "n_zero",
+    "n_ties",
+    "method",
+    "median",
+    "q1",
+    "q3",
+    "mean",
+    "p",
+    "p_adj",
+    "rbc",
+    "correction",
+    "exploratory",
+]
+MATRIX_PLAN = [
+    "i",
+    "j",
+    "source",
+    "target",
+    "n",
+    "n_zero",
+    "n_ties",
+    "method",
+    "median",
+    "q1",
+    "q3",
+    "mean",
+    "p",
+    "p_adj",
+    "rbc",
+]
+
+# Six subjects: M1 all positive, SMA of mixed sign; no zeros and no ties (exact p-values).
+M1_OFF = [0.5, 1.2, 0.8, 2.1, 1.7, 0.3]
+SMA_OFF = [0.4, -0.9, 1.1, -0.2, 0.6, 1.5]
+NAN = float("nan")
+
+
+def _pooled(
+    values: Mapping[str, Mapping[str, Sequence[float]]], *, side: str = "ipsi"
+) -> pd.DataFrame:
+    """A `region_values` table: ``values[condition][hypothesis]`` holds one value per subject.
+
+    Subjects are ``sub-01``, ``sub-02``, ...; a NaN value is a ``no_edge`` row. Hypotheses are
+    ``"M1->STN"`` (ipsi/contra) or ``"M1-L->STN-L"`` (none); rows are sorted by participant,
+    condition, then hypothesis in the given order, as `region_values` sorts them.
+    """
+    n_subjects = len(next(iter(next(iter(values.values())).values())))
+    rows = []
+    for k in range(n_subjects):
+        for condition in CONDITIONS:
+            if condition not in values:
+                continue
+            for hypothesis, column in values[condition].items():
+                source, target = hypothesis.split("->")
+                value = float(column[k])
+                ok = bool(np.isfinite(value))
+                pair = f"{source}>{target}" if side == "none" else f"{source}-L>{target}-L"
+                rows.append(
+                    {
+                        "participant_id": f"sub-{k + 1:02d}",
+                        "condition": condition,
+                        "hypothesis": hypothesis,
+                        "source_region": source.split("-")[0],
+                        "target_region": target.split("-")[0],
+                        "source": source if side == "none" else None,
+                        "target": target if side == "none" else None,
+                        "side": side,
+                        "value": value if ok else NAN,
+                        "pairs": pair if ok else None,
+                        "reason": None if ok else "no_edge",
+                    }
+                )
+    return pd.DataFrame(rows, columns=POOLED_COLUMNS)
+
+
+def _regions_family(**fields: object):
+    block: dict[str, object] = {"sources": ["M1", "SMA"], "tests": ["zero:MedOff"]}
+    block.update(fields)
+    return _family(**block)
+
+
+def test_stats_and_matrix_columns_follow_the_plan():
+    assert list(STATS_COLUMNS) == STATS_PLAN
+    assert list(MATRIX_COLUMNS) == MATRIX_PLAN
+    assert family_stats.__name__ == "family_stats"
+
+
+def test_family_order_size_and_correction():
+    values = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": SMA_OFF}})
+    stats, prov = family_stats({"ssgc": values}, _regions_family())
+
+    assert list(stats.columns) == STATS_PLAN
+    assert list(stats["hypothesis"]) == ["M1->STN", "SMA->STN"]
+    assert list(stats["source_region"]) == ["M1", "SMA"]
+    assert set(stats["target_region"]) == {"STN"}
+    assert stats["source"].isna().all() and stats["target"].isna().all()
+    assert set(stats["family_id"]) == {"direction/ipsi/ssgc/zero:MedOff"}
+    assert list(stats["family"]) == ["direction", "direction"]
+    assert list(stats["index"]) == [1, 2]
+    assert list(stats["family_size"]) == [2, 2]
+    assert set(stats["side"]) == {"ipsi"}
+    assert set(stats["measure"]) == {"ssgc"}
+    assert set(stats["test"]) == {"zero:MedOff"}
+    assert set(stats["correction"]) == {"fdr_bh"}
+    assert list(stats["exploratory"]) == [False, False]
+    assert list(stats["method"]) == ["exact", "exact"]
+    assert list(stats["n"]) == [6, 6]
+    assert list(stats["n_zero"]) == [0, 0]
+    assert list(stats["n_ties"]) == [0, 0]
+
+    # The statistics are the hand test's, bit for bit (the hand test leaves method to scipy).
+    for row, x in zip(stats.itertuples(), (M1_OFF, SMA_OFF), strict=True):
+        hand = _hand_test(x)
+        for key in ("n", "median", "q1", "q3", "mean", "p", "rbc"):
+            assert getattr(row, key) == hand[key], key
+    p = stats["p"].to_numpy()
+    assert np.array_equal(stats["p_adj"].to_numpy(), bh(p))
+    assert not np.array_equal(stats["p_adj"].to_numpy(), p)
+
+    # Two equal p-values: Holm doubles both, BH keeps them, so the two corrections differ.
+    positive = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": [abs(v) for v in SMA_OFF]}})
+    holm_stats, _ = family_stats({"ssgc": positive}, _regions_family(correction="holm"))
+    p_pos = holm_stats["p"].to_numpy()
+    assert np.array_equal(holm_stats["p_adj"].to_numpy(), holm(p_pos))
+    assert not np.array_equal(holm(p_pos), bh(p_pos))
+    assert set(holm_stats["correction"]) == {"holm"}
+
+    assert prov == [
+        {
+            "FamilyId": "direction/ipsi/ssgc/zero:MedOff",
+            "Hypothesis": hypothesis,
+            "Included": [f"sub-{k:02d}" for k in range(1, 7)],
+            "Excluded": {},
+        }
+        for hypothesis in ("M1->STN", "SMA->STN")
+    ]
+
+
+def test_n_below_five_is_outside_the_family():
+    sma = [0.4, NAN, 1.1, NAN, 0.6, 1.5]
+    values = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": sma}})
+    stats, prov = family_stats({"ssgc": values}, _regions_family())
+
+    m1, smarow = stats.iloc[0], stats.iloc[1]
+    assert smarow["n"] == 4
+    assert np.isnan(smarow["p"]) and np.isnan(smarow["p_adj"]) and np.isnan(smarow["rbc"])
+    assert np.isnan(smarow["median"])
+    assert pd.isna(smarow["n_zero"]) and pd.isna(smarow["n_ties"]) and pd.isna(smarow["method"])
+    assert list(stats["family_size"]) == [1, 1]
+    assert list(stats["index"]) == [1, 2]
+    assert m1["p_adj"] == m1["p"]
+    assert prov[1]["Included"] == ["sub-01", "sub-03", "sub-05", "sub-06"]
+    assert prov[1]["Excluded"] == {"sub-02": "no_edge", "sub-04": "no_edge"}
+
+
+def test_all_zero_row_is_outside_the_family():
+    # Review Focus 2: n >= 5 but every difference is 0.
+    on_m1 = [v + 0.1 * (k + 1) for k, v in enumerate(M1_OFF)]
+    values = _pooled(
+        {
+            "MedOff": {"M1->STN": M1_OFF, "SMA->STN": SMA_OFF},
+            "MedOn": {"M1->STN": on_m1, "SMA->STN": SMA_OFF},
+        }
+    )
+    stats, _ = family_stats({"ssgc": values}, _regions_family(tests=["MedOn-MedOff"]))
+
+    m1, sma = stats.iloc[0], stats.iloc[1]
+    assert sma["n"] == 6
+    assert sma["n_zero"] == 6
+    assert sma["n_ties"] == 0
+    assert pd.isna(sma["method"])
+    assert np.isnan(sma["p"]) and np.isnan(sma["p_adj"]) and np.isnan(sma["rbc"])
+    assert sma["median"] == 0.0 and sma["mean"] == 0.0
+    assert list(stats["family_size"]) == [1, 1]
+    assert m1["p_adj"] == m1["p"]
+    assert set(stats["family_id"]) == {"direction/ipsi/ssgc/MedOn-MedOff"}
+
+
+def test_one_block_gives_measures_times_tests_families():
+    measures = ["ssgc", "ssgc:reverse", "net(ssgc)"]
+    by_measure = {
+        text: _pooled(
+            {
+                "MedOff": {
+                    "M1->STN": [v * (k + 1) for v in M1_OFF],
+                    "SMA->STN": [v + 0.3 * k for v in SMA_OFF],
+                }
+            }
+        )
+        for k, text in enumerate(measures)
+    }
+    stats, prov = family_stats(by_measure, _regions_family(measures=measures))
+
+    ids = [f"direction/ipsi/{text}/zero:MedOff" for text in measures]
+    assert list(dict.fromkeys(stats["family_id"])) == ids
+    assert list(stats["measure"]) == [text for text in measures for _ in range(2)]
+    assert list(stats["index"]) == [1, 2] * 3
+    for family_id in ids:
+        rows = stats.loc[stats["family_id"] == family_id]
+        assert list(rows["family_size"]) == [2, 2]
+        assert np.array_equal(rows["p_adj"].to_numpy(), bh(rows["p"].to_numpy()))
+    assert [entry["FamilyId"] for entry in prov] == [i for i in ids for _ in range(2)]
+
+
+def test_measures_then_tests_then_hypotheses():
+    on_m1 = [v + 0.1 * (k + 1) for k, v in enumerate(M1_OFF)]
+    on_sma = [v - 0.2 * (k + 1) for k, v in enumerate(SMA_OFF)]
+    values = _pooled(
+        {
+            "MedOff": {"M1->STN": M1_OFF, "SMA->STN": SMA_OFF},
+            "MedOn": {"M1->STN": on_m1, "SMA->STN": on_sma},
+        }
+    )
+    tests = ["zero:MedOn", "MedOn-MedOff"]
+    family = _regions_family(measures=["ssgc", "ssgctr"], tests=tests, exploratory=True)
+    stats, _ = family_stats({"ssgctr": values, "ssgc": values}, family)
+
+    assert list(stats["family_id"]) == [
+        f"direction/ipsi/{m}/{t}" for m in ("ssgc", "ssgctr") for t in tests for _ in range(2)
+    ]
+    assert list(stats["hypothesis"]) == ["M1->STN", "SMA->STN"] * 4
+    assert stats["exploratory"].all()
+    diff = stats.loc[stats["test"] == "MedOn-MedOff"].iloc[0]
+    x = np.array(on_m1) - np.array(M1_OFF)
+    assert diff["p"] == _hand_test(x)["p"]
+
+
+def test_none_family_keeps_the_values_order():
+    # Within one region pair, none-mode hypotheses keep the order of region_values (the first
+    # subject's NodeLabels), not the alphabetical order.
+    values = _pooled({"MedOff": {"M1-R->STN-R": M1_OFF, "M1-L->STN-L": SMA_OFF}}, side="none")
+    stats, prov = family_stats({"ssgc": values}, _family("none"))
+
+    assert list(stats["hypothesis"]) == ["M1-R->STN-R", "M1-L->STN-L"]
+    assert list(stats["source"]) == ["M1-R", "M1-L"]
+    assert list(stats["target"]) == ["STN-R", "STN-L"]
+    assert set(stats["side"]) == {"none"}
+    assert set(stats["family_id"]) == {"direction/none/ssgc/zero:MedOff"}
+    assert [entry["Hypothesis"] for entry in prov] == ["M1-R->STN-R", "M1-L->STN-L"]
+
+
+def test_family_stats_needs_every_measure():
+    values = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": SMA_OFF}})
+    with pytest.raises(ValueError, match="ssgctr"):
+        family_stats({"ssgc": values}, _regions_family(measures=["ssgc", "ssgctr"]))
+
+
+# --- Matrix panels (matrix_panels) ---
+
+
+def _lr(node: str) -> str:
+    return {"L": "lh", "R": "rh"}[node.rsplit("-", 1)[1]]
+
+
+def _matrix_spec(rng: np.random.Generator, nodes: Sequence[str]) -> SubjectSpec:
+    """Random antisymmetric ``ssgctr`` band values of both conditions."""
+    values = {}
+    for condition in CONDITIONS:
+        r = rng.normal(size=(len(nodes), len(nodes)))
+        values[(condition, "ssgctr")] = {"beta": r - r.T}
+    return SubjectSpec(
+        values=values,
+        nodes=tuple(nodes),
+        regions=tuple(node.split("-")[0] for node in nodes),
+        hemispheres=tuple(_lr(node) for node in nodes),
+    )
+
+
+def _matrix(**fields: object):
+    block: dict[str, object] = {
+        "name": "trgcMatrix",
+        "measure": "ssgctr",
+        "band": "beta",
+        "nodes": ORDER,
+        "tests": ["zero:MedOff", "zero:MedOn", "MedOn-MedOff"],
+        "correction": "fdr_bh",
+        "exploratory": True,
+    }
+    block.update(fields)
+    return group_config(family=[], matrix=[block]).matrix[0]
+
+
+@pytest.fixture(scope="module")
+def matrix_output(tmp_path_factory):
+    """Ten subjects with the 8 nodes of ORDER; sub-05 has no STN-L; sub-03 excludes SMA-L."""
+    rng = np.random.default_rng(20261211)
+    specs = {}
+    for k in range(1, 11):
+        nodes = [node for node in ORDER if not (k == 5 and node == "STN-L")]
+        specs[f"{k:02d}"] = _matrix_spec(rng, nodes)
+    tmp = tmp_path_factory.mktemp("matrix")
+    root = make_group_output(tmp / "out", subjects=specs)
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    path = _write(tmp / "exclusions.tsv", "participant_id\tnode\treason\nsub-03\tSMA-L\tlow\n")
+    exclusions = read_exclusions(path, inputs)
+    panels, prov, nodes = matrix_panels(inputs, _matrix(), exclusions)
+    return specs, panels, prov, nodes
+
+
+def _grid(panel: pd.DataFrame, column: str) -> np.ndarray:
+    n = int(np.sqrt(len(panel)))
+    return panel[column].to_numpy(dtype=float).reshape(n, n)
+
+
+def _hand_stacks(specs: Mapping[str, SubjectSpec]) -> dict[str, np.ndarray]:
+    mats: dict[str, list[np.ndarray]] = {"OFF": [], "ON": []}
+    for participant, spec in sorted(specs.items()):
+        assert spec.values is not None
+        for med, condition in (("OFF", "MedOff"), ("ON", "MedOn")):
+            t = spec.values[(condition, "ssgctr")]["beta"]
+            mats[med].append(place(t, list(spec.nodes), f"sub-{participant}"))
+    stacks = {k: np.array(v) for k, v in mats.items()}
+    return {
+        "zeroMedOff": stacks["OFF"],
+        "zeroMedOn": stacks["ON"],
+        "MedOnMinusMedOff": stacks["ON"] - stacks["OFF"],
+    }
+
+
+def test_matrix_has_28_tests_for_8_nodes(matrix_output):
+    _, panels, _, nodes = matrix_output
+    assert nodes == ORDER
+    assert list(panels) == ["zeroMedOff", "zeroMedOn", "MedOnMinusMedOff"]
+    iu = np.triu_indices(8, 1)
+    for panel in panels.values():
+        assert list(panel.columns) == MATRIX_PLAN
+        assert len(panel) == 64
+        assert list(panel["i"]) == [i for i in range(8) for _ in range(8)]
+        assert list(panel["j"]) == list(range(8)) * 8
+        assert list(panel["source"]) == [s for s in ORDER for _ in range(8)]
+        assert list(panel["target"]) == ORDER * 8
+        p = _grid(panel, "p")
+        assert np.isfinite(p[iu]).sum() == 28
+        assert np.array_equal(_grid(panel, "p_adj")[iu], bh(p[iu]))
+
+
+def test_matrix_mirroring(matrix_output):
+    _, panels, _, _ = matrix_output
+    il = np.tril_indices(8, -1)
+    for panel in panels.values():
+        for column in ("p", "p_adj", "n"):
+            grid = _grid(panel, column)
+            assert np.array_equal(grid.T[il], grid[il], equal_nan=True), column
+        for column in ("median", "mean", "rbc"):
+            grid = _grid(panel, column)
+            assert np.array_equal(grid.T[il], -grid[il], equal_nan=True), column
+        q1, q3 = _grid(panel, "q1"), _grid(panel, "q3")
+        assert np.array_equal(q1[il], -q3.T[il])
+        assert np.array_equal(q3[il], -q1.T[il])
+        lower = panel.loc[panel["i"] > panel["j"]].sort_values(["j", "i"])
+        upper = panel.loc[panel["i"] < panel["j"]]
+        for column in ("n_zero", "n_ties", "method"):
+            assert list(lower[column]) == list(upper[column]), column
+        assert set(upper["method"]) == {"exact"}
+
+        diagonal = panel.loc[panel["i"] == panel["j"]]
+        assert (diagonal["n"] == 0).all()
+        assert diagonal[["n_zero", "n_ties", "method"]].isna().all().all()
+        for column in ("median", "q1", "q3", "mean", "p", "p_adj", "rbc"):
+            assert diagonal[column].isna().all(), column
+
+
+def test_matrix_matches_the_hand_cell_stats(matrix_output):
+    specs, panels, _, _ = matrix_output
+    for label, stack in _hand_stacks(specs).items():
+        med, p, q, r, cnt = cell_stats(stack)
+        panel = panels[label]
+        off = ~np.eye(8, dtype=bool)
+        for column, hand in (("median", med), ("p", p), ("p_adj", q), ("rbc", r)):
+            ours = _grid(panel, column)
+            assert np.array_equal(ours[off], hand[off], equal_nan=True), (label, column)
+        # The hand n has 0 on the diagonal (fact M3); so does the panel.
+        assert np.array_equal(_grid(panel, "n"), cnt), label
+
+
+def test_excluded_node_is_nan_for_that_subject(matrix_output):
+    _, panels, prov, _ = matrix_output
+    n = _grid(panels["zeroMedOff"], "n")
+    sma, stn = ORDER.index("SMA-L"), ORDER.index("STN-L")
+    for i in range(8):
+        for j in range(8):
+            if i == j:
+                continue
+            expected = 10 - (sma in (i, j)) - (stn in (i, j))
+            assert n[i, j] == expected, (ORDER[i], ORDER[j])
+    subjects = [f"sub-{k:02d}" for k in range(1, 11)]
+    assert prov == [
+        {"Matrix": "trgcMatrix", "Test": test, "Included": subjects, "Excluded": {}}
+        for test in ("zero:MedOff", "zero:MedOn", "MedOn-MedOff")
+    ]
+
+
+def test_matrix_refuses_a_non_antisymmetric_measure(tmp_path):
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    inputs = collect_group_inputs(root, group_config(), ["ssgc", "ssgctr"])
+    empty = read_exclusions(None, inputs)
+    matrix = _matrix(measure="ssgc", nodes="all")
+    with pytest.raises(GroupInputError, match="antisymmetric"):
+        matrix_panels(inputs, matrix, empty)
+    # net() of a directed, non-antisymmetric result is antisymmetric.
+    panels, _, nodes = matrix_panels(inputs, _matrix(measure="net(ssgc)", nodes="all"), empty)
+    assert nodes == list(NODES)
+    assert len(panels["zeroMedOff"]) == len(NODES) ** 2
+
+
+def test_nodes_all_requires_the_same_order(tmp_path):
+    swapped = ("STN-L", "M1-L", "M1-R", "STN-R")
+    subjects = {
+        "01": SubjectSpec(),
+        "02": SubjectSpec(
+            nodes=swapped,
+            regions=("STN", "M1", "M1", "STN"),
+            hemispheres=("lh", "lh", "rh", "rh"),
+        ),
+    }
+    root = make_group_output(tmp_path / "out", subjects=subjects)
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    empty = read_exclusions(None, inputs)
+    with pytest.raises(GroupInputError, match="NodeLabels"):
+        matrix_panels(inputs, _matrix(nodes="all"), empty)
+    # An explicit node list matches the nodes by label, in any order of the results.
+    panels, _, nodes = matrix_panels(inputs, _matrix(nodes=list(swapped)), empty)
+    assert nodes == list(swapped)
+    assert set(_grid(panels["zeroMedOff"], "n")[~np.eye(4, dtype=bool)]) == {2.0}
+
+
+def test_nodes_all_takes_the_first_subject_order(tmp_path):
+    root = make_group_output(tmp_path / "out", subjects={"02": SubjectSpec(), "01": SubjectSpec()})
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    _, _, nodes = matrix_panels(inputs, _matrix(nodes="all"), read_exclusions(None, inputs))
+    assert nodes == list(NODES)
+
+
+def test_matrix_node_in_no_result_is_an_error(tmp_path):
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    with pytest.raises(GroupInputError, match="SMA-L"):
+        matrix_panels(inputs, _matrix(nodes=["M1-L", "SMA-L"]), read_exclusions(None, inputs))
+
+
+def test_matrix_provenance_lists_skipped_and_problem_subjects(tmp_path):
+    subjects = {
+        "01": SubjectSpec(),
+        "02": SubjectSpec(),
+        "03": SubjectSpec(skipped="too little valid data"),
+        "04": SubjectSpec(),
+    }
+    root = make_group_output(tmp_path / "out", subjects=subjects)
+    sidecar = result_files(root, "02", "MedOn", "ssgctr").json
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    meta["Design"]["Sha256"] = "0" * 64
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    # sub-04 excludes every node but one: it contributes to no cell.
+    path = _write(
+        tmp_path / "exclusions.tsv",
+        "participant_id\tnode\treason\n" + "".join(f"sub-04\t{node}\tx\n" for node in NODES[1:]),
+    )
+    exclusions = read_exclusions(path, inputs)
+    matrix = _matrix(nodes="all", tests=["zero:MedOff", "MedOn-MedOff"])
+    panels, prov, _ = matrix_panels(inputs, matrix, exclusions)
+
+    skipped = "design_skipped: too little valid data"
+    assert prov == [
+        {
+            "Matrix": "trgcMatrix",
+            "Test": "zero:MedOff",
+            "Included": ["sub-01", "sub-02"],
+            "Excluded": {"sub-03": skipped, "sub-04": "excluded_node"},
+        },
+        {
+            "Matrix": "trgcMatrix",
+            "Test": "MedOn-MedOff",
+            "Included": ["sub-01"],
+            "Excluded": {"sub-02": "stale_result", "sub-03": skipped, "sub-04": "excluded_node"},
+        },
+    ]
+    off = ~np.eye(len(NODES), dtype=bool)
+    assert set(_grid(panels["zeroMedOff"], "n")[off]) == {2.0}
+    assert set(_grid(panels["MedOnMinusMedOff"], "n")[off]) == {1.0}
+    # n < 5: no p-value anywhere, so the family is empty.
+    assert panels["zeroMedOff"]["p_adj"].isna().all()

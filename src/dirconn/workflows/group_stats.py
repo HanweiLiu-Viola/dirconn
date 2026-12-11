@@ -1,4 +1,4 @@
-"""Subject values and hemisphere pooling of the group level (spec B3.3, B3.7).
+"""Group statistics: subject values, hemisphere pooling, families, matrix panels (spec B3.3-B3.7).
 
 The group level tests one value per subject. This module builds those values in three steps:
 
@@ -13,6 +13,17 @@ The group level tests one value per subject. This module builds those values in 
 3. `test_vector`: the values of one hypothesis and one test, one entry per subject: the value of
    one condition (``zero:<c>``) or the difference ``a - b`` of the pooled values (``<a>-<b>``,
    the difference is taken after the mean, spec A9).
+
+Two functions test them (spec B3.4-B3.6), each test with
+`dirconn.stats.signed_rank.signed_rank_test` and each correction family with
+`dirconn.stats.signed_rank.adjust`:
+
+4. `family_stats`: the tests of one ``[[group.family]]`` block (``desc-<family>_stats.tsv``).
+   One correction family per (family, side, measure, test); its hypotheses are the region pairs
+   (or, with ``hemispheres = "none"``, the node pairs).
+5. `matrix_panels`: the panels of one ``[[group.matrix]]`` block
+   (``desc-<matrix>_<test>_matrix.tsv``). One panel and one correction family per test; only
+   the node pairs ``i < j`` are tested, and the results are mirrored to ``(j, i)``.
 
 A subject left out of a test gets a reason from the fixed words of the group level (plan R4):
 ``design_skipped: <text>``, ``missing_result`` and ``stale_result`` come from
@@ -33,6 +44,7 @@ configuration that does not fit them) is a
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,14 +52,25 @@ import numpy as np
 import pandas as pd
 
 from dirconn.io.derivatives import read_edges
-from dirconn.workflows.group_config import FamilyConfig, TestSpec
-from dirconn.workflows.group_inputs import GroupInputError, GroupInputs, SubjectInputs
-from dirconn.workflows.measures import Measure, check_measure, measure_values
+from dirconn.stats.signed_rank import SignedRankResult, adjust, signed_rank_test
+from dirconn.workflows.group_config import FamilyConfig, MatrixConfig, TestSpec, parse_test
+from dirconn.workflows.group_inputs import GroupInputError, GroupInputs, ResultRef, SubjectInputs
+from dirconn.workflows.measures import (
+    Measure,
+    check_measure,
+    is_antisymmetric,
+    measure_values,
+    parse_measure,
+)
 
 __all__ = [
     "EXCLUSION_COLUMNS",
+    "MATRIX_COLUMNS",
+    "STATS_COLUMNS",
     "SUBJECT_COLUMNS",
     "VALUE_COLUMNS",
+    "family_stats",
+    "matrix_panels",
     "read_exclusions",
     "region_values",
     "subject_table",
@@ -85,6 +108,52 @@ VALUE_COLUMNS: tuple[str, ...] = (
     "value",
     "pairs",
     "reason",
+)
+#: Columns of the family tests (`family_stats`, ``desc-<family>_stats.tsv``).
+STATS_COLUMNS: tuple[str, ...] = (
+    "family_id",
+    "family",
+    "index",
+    "family_size",
+    "side",
+    "measure",
+    "test",
+    "hypothesis",
+    "source_region",
+    "target_region",
+    "source",
+    "target",
+    "n",
+    "n_zero",
+    "n_ties",
+    "method",
+    "median",
+    "q1",
+    "q3",
+    "mean",
+    "p",
+    "p_adj",
+    "rbc",
+    "correction",
+    "exploratory",
+)
+#: Columns of a matrix panel (`matrix_panels`, ``desc-<matrix>_<test>_matrix.tsv``).
+MATRIX_COLUMNS: tuple[str, ...] = (
+    "i",
+    "j",
+    "source",
+    "target",
+    "n",
+    "n_zero",
+    "n_ties",
+    "method",
+    "median",
+    "q1",
+    "q3",
+    "mean",
+    "p",
+    "p_adj",
+    "rbc",
 )
 
 EXCLUDED_NODE = "excluded_node"
@@ -652,3 +721,420 @@ def test_vector(
 
 # Not a pytest test, although its name starts with "test": test modules may import it.
 test_vector.__test__ = False  # type: ignore[attr-defined]
+
+
+def _test_spec(text: str) -> TestSpec:
+    """Parse a test of a validated configuration.
+
+    `dirconn.workflows.group_config.GroupConfig` has checked the test against its two
+    conditions. The blocks do not hold the conditions, so the test is parsed against the
+    conditions it names.
+    """
+    if text.startswith("zero:"):
+        named = (text.removeprefix("zero:"), "")
+    else:
+        a, _, b = text.partition("-")
+        named = (a, b)
+    return parse_test(text, named)
+
+
+def _result_fields(result: SignedRankResult | None) -> dict[str, Any]:
+    """Return the statistics columns of one test; ``None`` gives a cell without a test."""
+    nan = float("nan")
+    if result is None:
+        return {
+            "n": 0,
+            "n_zero": None,
+            "n_ties": None,
+            "method": None,
+            "median": nan,
+            "q1": nan,
+            "q3": nan,
+            "mean": nan,
+            "p": nan,
+            "rbc": nan,
+        }
+    return {
+        "n": result.n,
+        "n_zero": result.n_zero,
+        "n_ties": result.n_ties,
+        "method": result.method,
+        "median": result.median,
+        "q1": result.q1,
+        "q3": result.q3,
+        "mean": result.mean,
+        "p": result.p,
+        "rbc": result.rbc,
+    }
+
+
+def _frame(rows: list[dict[str, Any]], columns: tuple[str, ...]) -> pd.DataFrame:
+    """Build a table of test rows: ``n`` as int64, ``n_zero`` and ``n_ties`` as ``Int64``."""
+    frame = pd.DataFrame(rows, columns=list(columns))
+    frame["n"] = np.array([row["n"] for row in rows], dtype=np.int64)
+    for column in ("n_zero", "n_ties"):
+        frame[column] = pd.array([row[column] for row in rows], dtype="Int64")
+    return frame
+
+
+def _hypotheses(values: pd.DataFrame, family: FamilyConfig) -> list[tuple[str, Any, Any, Any, Any]]:
+    """Return the hypotheses of one measure in family order.
+
+    Each entry is ``(hypothesis, source_region, target_region, source, target)``.
+    """
+    if family.hemispheres != "none":
+        return [
+            (f"{source}->{target}", source, target, None, None)
+            for source in family.sources
+            for target in family.targets
+        ]
+    seen = dict.fromkeys(
+        zip(
+            values["hypothesis"],
+            values["source_region"],
+            values["target_region"],
+            values["source"],
+            values["target"],
+            strict=True,
+        )
+    )
+    order_s = {region: k for k, region in enumerate(family.sources)}
+    order_t = {region: k for k, region in enumerate(family.targets)}
+    # A stable sort: within one region pair the node pairs keep the order of `region_values`.
+    return sorted(
+        seen, key=lambda h: (order_s.get(h[1], len(order_s)), order_t.get(h[2], len(order_t)))
+    )
+
+
+def family_stats(
+    values_by_measure: Mapping[str, pd.DataFrame], family: FamilyConfig
+) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    """Test the hypotheses of one ``[[group.family]]`` block (spec B3.4, B3.5).
+
+    Parameters
+    ----------
+    values_by_measure : mapping of str to pandas.DataFrame
+        The `region_values` table of each measure of the block, keyed by the measure text as
+        written in ``family.measures``.
+    family : FamilyConfig
+        The block. One correction family per (family, side, measure, test).
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns `STATS_COLUMNS`, one row per measure, test and hypothesis: measures in
+        configuration order, then tests in configuration order, then hypotheses. Hypotheses
+        are the region pairs ``sources x targets`` in configuration order (sources outer); with
+        ``hemispheres = "none"`` the node pairs, sorted by region pair in configuration order
+        and, within one region pair, in the order of ``region_values`` (the ``NodeLabels`` order
+        of the first subject that has them).
+
+        - ``family_id`` is ``"<family>/<side>/<measure>/<test>"`` (measure and test as written),
+          ``side`` is ``"ipsi"``, ``"contra"`` or ``"none"``.
+        - ``index`` numbers every row of one correction family from 1, in row order, also the
+          rows without a p-value; ``family_size`` is the number of rows of the family with a
+          p-value (the rows that enter the correction).
+        - ``source`` and ``target`` are missing for ``ipsilateral`` and ``contralateral``.
+        - ``n`` (int), ``n_zero``, ``n_ties`` (nullable ``Int64``), ``method``, ``median``,
+          ``q1``, ``q3``, ``mean``, ``p`` and ``rbc`` come from
+          `dirconn.stats.signed_rank.signed_rank_test` on the `test_vector`. With ``n < 5``
+          only ``n`` is set; with every value 0 (``n >= 5``) ``method``, ``p`` and ``rbc`` are
+          missing (plan R8). Missing values are NaN or ``pandas.NA`` (``n_zero``, ``n_ties``)
+          or missing text (``method``); test them with `pandas.isna`.
+        - ``p_adj`` is `dirconn.stats.signed_rank.adjust` of the family's ``p`` with
+          ``family.correction``; a row without ``p`` is outside the family and has no
+          ``p_adj``.
+        - ``correction`` and ``exploratory`` repeat the block's fields.
+    list of dict
+        For provenance, one entry per row, in row order: ``{"FamilyId": str, "Hypothesis": str,
+        "Included": [participant_id, ...], "Excluded": {participant_id: reason}}``. ``Included``
+        is the participants of the test vector (also when ``n < 5``); ``Excluded`` holds the
+        reasons of `test_vector` (``"no_edge"``, ``"excluded_node"``,
+        ``"hemisphere_mismatch"``). A participant without values for a needed condition (a
+        skipped plan, a missing or stale result) is in neither; the caller adds it from
+        `dirconn.workflows.group_inputs.GroupInputs`.
+
+    Raises
+    ------
+    ValueError
+        If ``values_by_measure`` lacks a measure of ``family.measures`` (a programming error).
+    """
+    missing = [text for text in family.measures if text not in values_by_measure]
+    if missing:
+        raise ValueError(f"family {family.name}: no values for the measure(s) {missing}.")
+    side = _SIDES[family.hemispheres]
+    rows: list[dict[str, Any]] = []
+    provenance: list[dict[str, Any]] = []
+    for text in family.measures:
+        values = values_by_measure[text]
+        hypotheses = _hypotheses(values, family)
+        for test_text in family.tests:
+            test = _test_spec(test_text)
+            family_id = f"{family.name}/{side}/{text}/{test_text}"
+            block: list[dict[str, Any]] = []
+            for hypothesis, source_region, target_region, source, target in hypotheses:
+                vector, excluded = test_vector(values, hypothesis, test)
+                result = signed_rank_test(vector.to_numpy(dtype=float))
+                block.append(
+                    {
+                        "family_id": family_id,
+                        "family": family.name,
+                        "side": side,
+                        "measure": text,
+                        "test": test_text,
+                        "hypothesis": hypothesis,
+                        "source_region": source_region,
+                        "target_region": target_region,
+                        "source": source,
+                        "target": target,
+                        **_result_fields(result),
+                        "correction": family.correction,
+                        "exploratory": family.exploratory,
+                    }
+                )
+                provenance.append(
+                    {
+                        "FamilyId": family_id,
+                        "Hypothesis": hypothesis,
+                        "Included": [str(pid) for pid in vector.index],
+                        "Excluded": dict(excluded),
+                    }
+                )
+            p = np.array([row["p"] for row in block], dtype=float)
+            p_adj = adjust(p, family.correction)
+            size = int(np.isfinite(p).sum())
+            for index, (row, q) in enumerate(zip(block, p_adj, strict=True), start=1):
+                row.update(index=index, family_size=size, p_adj=float(q))
+            rows.extend(block)
+    return _frame(rows, STATS_COLUMNS), provenance
+
+
+def _node_list(ref: ResultRef) -> list[str]:
+    labels = ref.meta.get("NodeLabels")
+    if not isinstance(labels, list):
+        raise GroupInputError(f"{ref.sidecar} has no NodeLabels list.")
+    return [str(label) for label in labels]
+
+
+def _matrix_nodes(
+    matrix: MatrixConfig, measure: Measure, refs: Sequence[tuple[ResultRef, list[str]]]
+) -> list[str]:
+    """Return the panel nodes: the configured list, or the first subject's ``NodeLabels``."""
+    if matrix.nodes != "all":
+        known = {label for _, labels in refs for label in labels}
+        absent = [node for node in matrix.nodes if node not in known]
+        if absent:
+            raise GroupInputError(
+                f"matrix {matrix.name}: node(s) {absent} are in no result of {measure.desc!r}; "
+                "check the spelling (the nodes are matched to the NodeLabels of the sidecars)."
+            )
+        return list(matrix.nodes)
+    if not refs:
+        raise GroupInputError(
+            f"matrix {matrix.name}: nodes = 'all' takes the nodes of the first subject, but no "
+            f"subject has a result of {measure.desc!r}."
+        )
+    first, nodes = refs[0]
+    for ref, labels in refs[1:]:
+        if labels != nodes:
+            raise GroupInputError(
+                f"matrix {matrix.name}: nodes = 'all' needs the same NodeLabels, in the same "
+                f"order, in every result; {first.sidecar} has {nodes} and {ref.sidecar} has "
+                f"{labels}. List the nodes of the matrix explicitly."
+            )
+    return list(nodes)
+
+
+def _subject_matrix(
+    ref: ResultRef, measure: Measure, band: str, position: Mapping[str, int]
+) -> np.ndarray:
+    """Return the N x N measure values of one result; absent nodes and the diagonal are NaN."""
+    try:
+        values = measure_values(measure, read_edges(ref.edges), band)
+    except ValueError as exc:
+        raise GroupInputError(f"{ref.edges}: {exc}") from None
+    n = len(position)
+    out = np.full((n, n), np.nan)
+    for (source, target), value in zip(values.index, values.to_numpy(dtype=float), strict=True):
+        i, j = position.get(source), position.get(target)
+        if i is not None and j is not None and i != j:
+            out[i, j] = value
+    return out
+
+
+def _without(matrix: np.ndarray, nodes: set[str], position: Mapping[str, int]) -> np.ndarray:
+    """Return a copy with the rows and columns of ``nodes`` set to NaN."""
+    out = matrix.copy()
+    for node in nodes:
+        k = position.get(node)
+        if k is not None:
+            out[k, :] = np.nan
+            out[:, k] = np.nan
+    return out
+
+
+def matrix_panels(
+    inputs: GroupInputs, matrix: MatrixConfig, exclusions: pd.DataFrame
+) -> tuple[dict[str, pd.DataFrame], list[dict[str, Any]], list[str]]:
+    """Test every node pair of one ``[[group.matrix]]`` block (spec A11, B3.6).
+
+    Each subject and condition gives an N x N matrix of the measure in ``matrix.band``: cell
+    ``[i, j]`` is the edge ``nodes[i] -> nodes[j]``. A node that the subject's result does not
+    have, or that `read_exclusions` excludes for the subject, makes its whole row and column NaN
+    for that subject; the diagonal is NaN. A ``zero:<c>`` panel tests the matrices of ``c``; an
+    ``<a>-<b>`` panel tests the cell-wise differences ``a - b``.
+
+    Parameters
+    ----------
+    inputs : GroupInputs
+        The group inputs; the results of the matrix measure's desc are read.
+    matrix : MatrixConfig
+        The block. Each test is one panel and one correction family.
+    exclusions : pandas.DataFrame
+        The `read_exclusions` table.
+
+    Returns
+    -------
+    dict of str to pandas.DataFrame
+        One panel per test, keyed by `dirconn.workflows.group_config.TestSpec.label` (for
+        example ``"zeroMedOff"``, ``"MedOnMinusMedOff"``), in configuration order. Columns
+        `MATRIX_COLUMNS`; N x N rows in row-major order (``i`` outer, then ``j``), the diagonal
+        included. ``i`` and ``j`` are the positions of ``source`` and ``target`` in the node
+        order, from 0.
+
+        - Cells ``i < j``: `dirconn.stats.signed_rank.signed_rank_test` over the subjects
+          (non-finite values dropped), as in `family_stats`; ``p_adj`` is
+          `dirconn.stats.signed_rank.adjust` with ``matrix.correction`` over the ``p`` of these
+          cells only, so a panel of N nodes has at most N(N-1)/2 tests in its family.
+        - Cells ``i > j`` mirror cell ``[j, i]`` (spec B3.6, plan R9): ``p``, ``p_adj``, ``n``,
+          ``n_zero``, ``n_ties`` and ``method`` are the same; ``median``, ``mean`` and ``rbc``
+          are negated; ``q1[i, j] = -q3[j, i]`` and ``q3[i, j] = -q1[j, i]``.
+        - The diagonal: ``n`` is 0, every other column is missing.
+
+        ``n`` is int; ``n_zero`` and ``n_ties`` are nullable ``Int64``; missing values are NaN,
+        ``pandas.NA`` or missing text, as in `family_stats`.
+    list of dict
+        For provenance, one entry per test: ``{"Matrix": str, "Test": str (as written),
+        "Included": [participant_id, ...], "Excluded": {participant_id: reason}}``, participants
+        sorted. A participant is included if it has a finite value in at least one cell
+        ``i < j`` of the panel. Excluded are: a skipped plan (``"design_skipped: <text>"``); a
+        needed condition without a valid result (``"missing_result"`` or ``"stale_result"``,
+        condition ``a`` first); a participant whose cells are all NaN (``"excluded_node"`` when
+        it had a finite cell before the exclusions, else ``"no_edge"``). Cell-wise losses of an
+        included participant (an absent or excluded node) are not listed; ``n`` of each cell
+        shows them.
+    list of str
+        The node order of the panels.
+
+    Raises
+    ------
+    GroupInputError
+        If a result's measure is not antisymmetric (`dirconn.workflows.measures.is_antisymmetric`
+        on its sidecar: only ``i < j`` is tested and mirrored, so ``value(j, i)`` must be
+        ``-value(i, j)``) or cannot be computed (`dirconn.workflows.measures.check_measure`); if
+        a sidecar has no ``NodeLabels`` list; if an edge table lacks ``matrix.band`` or is
+        damaged (`dirconn.workflows.measures.measure_values`). With ``nodes = "all"``: if no
+        subject has a result, or the ``NodeLabels`` of a result differ from those of the first
+        subject (participants sorted, conditions sorted) in content or order. With a node list:
+        if a node is in no result's ``NodeLabels`` (a misspelt node must not give an empty
+        row, plan R18).
+    """
+    measure = parse_measure(matrix.measure)
+    tests = [_test_spec(text) for text in matrix.tests]
+    needed = sorted({c for test in tests for c in (test.a, test.b) if c is not None})
+    subjects = sorted(inputs.subjects, key=lambda s: s.participant)
+
+    refs: list[tuple[ResultRef, list[str]]] = []
+    keys: list[tuple[str, str]] = []
+    for subject in subjects:
+        if subject.skipped is not None:
+            continue
+        for condition in needed:
+            ref = subject.results.get((condition, measure.desc))
+            if ref is None:
+                continue
+            try:
+                check_measure(measure, ref.meta)
+            except ValueError as exc:
+                raise GroupInputError(f"{ref.sidecar}: {exc}") from None
+            if not is_antisymmetric(measure, ref.meta):
+                raise GroupInputError(
+                    f"matrix {matrix.name}: measure {measure.text!r} is not antisymmetric in "
+                    f"{ref.sidecar} (its Antisymmetric is not true). A matrix tests only the "
+                    "pairs i < j and mirrors them, so it needs an antisymmetric measure, such "
+                    "as a time-reversed contrast or net(<desc>)."
+                )
+            refs.append((ref, _node_list(ref)))
+            keys.append((f"sub-{subject.participant}", condition))
+    nodes = _matrix_nodes(matrix, measure, refs)
+    position = {node: k for k, node in enumerate(nodes)}
+    raw = {
+        key: _subject_matrix(ref, measure, matrix.band, position)
+        for key, (ref, _) in zip(keys, refs, strict=True)
+    }
+    excluded_nodes: dict[str, set[str]] = {}
+    for pid, node in zip(exclusions["participant_id"], exclusions["node"], strict=True):
+        excluded_nodes.setdefault(str(pid), set()).add(str(node))
+
+    n = len(nodes)
+    upper = [(i, j) for i in range(n) for j in range(i + 1, n)]  # row-major, as numpy.triu
+    panels: dict[str, pd.DataFrame] = {}
+    provenance: list[dict[str, Any]] = []
+    for test in tests:
+        conditions = [test.a] if test.b is None else [test.a, test.b]
+        stack: list[np.ndarray] = []
+        included: list[str] = []
+        left_out: dict[str, str] = {}
+        for subject in subjects:
+            pid = f"sub-{subject.participant}"
+            if subject.skipped is not None:
+                left_out[pid] = subject.skipped
+                continue
+            if any((pid, c) not in raw for c in conditions):
+                reasons = [
+                    subject.problems[(c, measure.desc)]
+                    for c in conditions
+                    if (pid, c) not in raw and (c, measure.desc) in subject.problems
+                ]
+                left_out[pid] = reasons[0] if reasons else "missing_result"
+                continue
+            drop = excluded_nodes.get(pid, set())
+            before = raw[(pid, test.a)]
+            after = _without(before, drop, position)
+            if test.b is not None:
+                before = before - raw[(pid, test.b)]
+                after = after - _without(raw[(pid, test.b)], drop, position)
+            if not any(np.isfinite(after[i, j]) for i, j in upper):
+                had = any(np.isfinite(before[i, j]) for i, j in upper)
+                left_out[pid] = EXCLUDED_NODE if had else NO_EDGE
+                continue
+            stack.append(after)
+            included.append(pid)
+        data = np.array(stack) if stack else np.empty((0, n, n))
+        results = {(i, j): signed_rank_test(data[:, i, j]) for i, j in upper}
+        p = np.array([results[cell].p for cell in upper], dtype=float)
+        p_adj = dict(zip(upper, adjust(p, matrix.correction), strict=True))
+        rows: list[dict[str, Any]] = []
+        for i in range(n):
+            for j in range(n):
+                row: dict[str, Any] = {"i": i, "j": j, "source": nodes[i], "target": nodes[j]}
+                if i == j:
+                    row.update(_result_fields(None), p_adj=float("nan"))
+                elif i < j:
+                    row.update(_result_fields(results[(i, j)]), p_adj=float(p_adj[(i, j)]))
+                else:
+                    fields = _result_fields(results[(j, i)])
+                    fields.update(
+                        median=-fields["median"],
+                        q1=-fields["q3"],
+                        q3=-fields["q1"],
+                        mean=-fields["mean"],
+                        rbc=-fields["rbc"],
+                    )
+                    row.update(fields, p_adj=float(p_adj[(j, i)]))
+                rows.append(row)
+        panels[test.label] = _frame(rows, MATRIX_COLUMNS)
+        provenance.append(
+            {"Matrix": matrix.name, "Test": test.text, "Included": included, "Excluded": left_out}
+        )
+    return panels, provenance, nodes
