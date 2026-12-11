@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from dirconn.data.channels import HEMISPHERES as CHANNEL_HEMISPHERES
+from dirconn.workflows.config import dump_config, load_config
 from dirconn.workflows.group_inputs import GroupInputError, collect_group_inputs
 from dirconn.workflows.participant import CONFIG_FILE, design_record_path
 from tests.workflows._group_fixture import (
@@ -59,6 +61,10 @@ def test_results_are_found_by_design_plan_and_condition(tmp_path):
         assert ref.task_key == f"{subject.plan}:MedOn:ssgc"
         assert ref.meta["Design"]["Sha256"] == subject.record_sha256
         assert ref.meta["NodeLabels"] == ["M1-L", "STN-L", "M1-R", "STN-R"]
+        # Ruling 8: the fixture writes the participant level's node metadata values.
+        assert ref.meta["NodeHemispheres"] == ["lh", "lh", "rh", "rh"]
+        assert set(ref.meta["NodeHemispheres"]) <= set(CHANNEL_HEMISPHERES)
+        assert ref.meta["NodeKinds"] == ["cortical", "direct", "cortical", "direct"]
 
 
 def test_stale_sidecar_is_flagged(tmp_path):
@@ -96,21 +102,48 @@ def test_missing_result_and_edges(tmp_path):
     assert sub02.problems == {("MedOn", "ssgc"): "missing_result"}
     assert set(sub02.results) == KEYS - {("MedOn", "ssgc")}
 
-    # A desc that was never computed is missing in every condition.
-    sub01 = collect_group_inputs(root, group_config(), ["psi"]).subjects[0]
-    assert sub01.results == {}
-    assert sub01.problems == {
-        ("MedOff", "psi"): "missing_result",
-        ("MedOn", "psi"): "missing_result",
-    }
+
+def test_desc_that_no_subject_has_is_refused(tmp_path):
+    # Ruling 9: a misspelt measure, or a control that was not computed, is an error, not
+    # missing_result in every subject.
+    root = _two_subjects(tmp_path)
+    with pytest.raises(GroupInputError, match="time_reversal_methods") as info:
+        collect_group_inputs(root, group_config(), ["ssgc", "ssgcc", "psi"])
+    assert "['ssgcc', 'psi']" in str(info.value)
+
+    # A stale sidecar counts as present: the desc was computed, its result is stale.
+    for participant in ("01", "02"):
+        sidecar = result_files(root, participant, "MedOn", "ssgctr").json
+        meta = json.loads(sidecar.read_text(encoding="utf-8"))
+        meta["Design"]["Sha256"] = "0" * 64
+        sidecar.write_text(json.dumps(meta), encoding="utf-8")
+    for participant in ("01", "02"):
+        result_files(root, participant, "MedOff", "ssgctr").json.unlink()
+    for subject in collect_group_inputs(root, group_config(), DESCS).subjects:
+        assert subject.problems == {
+            ("MedOff", "ssgctr"): "missing_result",
+            ("MedOn", "ssgctr"): "stale_result",
+        }
+
+
+def test_long_table_off_is_refused(tmp_path):
+    root = _two_subjects(tmp_path)
+    cfg = load_config(root / CONFIG_FILE)
+    output = cfg.output.model_copy(update={"long_table": False})
+    dump_config(cfg.model_copy(update={"output": output}), root / CONFIG_FILE)
+    with pytest.raises(GroupInputError, match="long_table"):
+        collect_group_inputs(root, group_config(), DESCS)
 
 
 def test_skipped_plan_is_kept_with_its_reason(tmp_path):
     reason = "too little valid data: 10.0 s < 20 s"
-    root = make_group_output(
-        tmp_path, subjects={"01": SubjectSpec(), "02": SubjectSpec(skipped=reason)}
-    )
-    sub01, sub02 = collect_group_inputs(root, group_config(), DESCS).subjects
+    subjects = {
+        "01": SubjectSpec(),
+        "02": SubjectSpec(skipped=reason),
+        "03": SubjectSpec(sessions=("2", "1"), skipped=reason),
+    }
+    root = make_group_output(tmp_path, subjects=subjects)
+    sub01, sub02, sub03 = collect_group_inputs(root, group_config(), DESCS).subjects
     assert sub02.skipped is not None
     assert sub02.skipped.startswith("design_skipped: too little valid data")
     assert sub02.skipped == f"design_skipped: {reason}"
@@ -120,6 +153,11 @@ def test_skipped_plan_is_kept_with_its_reason(tmp_path):
     assert sub02.problems == {}
     assert sub01.skipped is None
     assert set(sub01.results) == KEYS
+    # D4: several plans, all skipped (no --session-id needed): the first by label is reported.
+    assert sub03.skipped == f"design_skipped: {reason}"
+    assert sub03.session == "1"
+    assert sub03.plan == plan_label("03", "1")
+    assert sub03.record == design_record_path(root, "03", "1")
 
 
 def test_two_sessions_need_a_session_filter(tmp_path):
@@ -140,6 +178,12 @@ def test_two_sessions_need_a_session_filter(tmp_path):
         assert sub01.record == design_record_path(root, "01", "1")
         assert set(sub01.results) == KEYS
         assert all("ses-1" in ref.sidecar.name for ref in sub01.results.values())
+
+    # D2: with --session-id, a record without a session is left out.
+    with pytest.raises(GroupInputError, match="--session-id"):
+        collect_group_inputs(
+            root, group_config(), DESCS, participant_labels=["02"], session_ids=["1"]
+        )
 
 
 def test_plan_conditions_must_match(tmp_path):

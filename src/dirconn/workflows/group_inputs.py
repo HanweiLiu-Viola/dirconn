@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from dirconn.workflows.config import load_config
 from dirconn.workflows.group_config import GroupConfig
 from dirconn.workflows.participant import CONFIG_FILE, design_record_path
 
@@ -218,11 +219,13 @@ def _subject_results(
     plan: str,
     conditions: Sequence[str],
     descs: Sequence[str],
-) -> tuple[dict[tuple[str, str], ResultRef], dict[tuple[str, str], str]]:
+) -> tuple[dict[tuple[str, str], ResultRef], dict[tuple[str, str], str], set[str]]:
+    """Return the results, the problems and the descs with a matching sidecar (stale or not)."""
     record_file = record.path.relative_to(root).as_posix()
     sidecars = _sidecars(root, record.participant)
     results: dict[tuple[str, str], ResultRef] = {}
     problems: dict[tuple[str, str], str] = {}
+    seen: set[str] = set()
     for condition in conditions:
         for desc in descs:
             key = (condition, desc)
@@ -237,6 +240,7 @@ def _subject_results(
                 problems[key] = "missing_result"
                 continue
             ((sidecar, meta),) = hits
+            seen.add(desc)
             design = meta["Design"]
             if design.get("Sha256") != record.sha256 or design.get("File") != record_file:
                 problems[key] = "stale_result"
@@ -255,7 +259,7 @@ def _subject_results(
                 task_key=task_key if isinstance(task_key, str) else None,
                 meta=meta,
             )
-    return results, problems
+    return results, problems, seen
 
 
 def collect_group_inputs(
@@ -296,7 +300,10 @@ def collect_group_inputs(
         ``AnalysisHash``; if a subject has more than one plan that is not skipped (several
         sessions or data types); if the conditions of a plan differ from ``gcfg.conditions``;
         if a plan, condition and desc have more than one result sidecar, or a sidecar cannot be
-        read.
+        read; if ``dirconn.toml`` cannot be read or sets ``output.long_table = false`` (no
+        ``_edges.tsv`` was written); if a desc has no result sidecar, current or stale, in any
+        subject whose plan is not skipped (a misspelt measure, or a control that
+        ``controls.time_reversal_methods`` does not compute).
 
     Notes
     -----
@@ -306,13 +313,25 @@ def collect_group_inputs(
     ``Label``, whose ``Design.Condition`` is the condition and whose ``Estimator`` is the desc.
     The result is ``"stale_result"`` unless ``Design.Sha256`` is the digest of the record's bytes
     and ``Design.File`` is the record's path relative to ``root``; it is ``"missing_result"``
-    when there is no such sidecar or no ``_edges.tsv`` next to it. NetCDF files are never read.
+    when there is no such sidecar or no ``_edges.tsv`` next to it. A desc that only some subjects
+    lack stays ``"missing_result"`` for them; the check that some subject has it is skipped when
+    every subject's plans are skipped. NetCDF files are never read.
     """
     root = Path(root)
     if not (root / CONFIG_FILE).is_file():
         raise GroupInputError(
             f"{root / CONFIG_FILE} does not exist; the group level needs the output of a "
             "dirconn participant run in OUTPUT_DIR/dirconn."
+        )
+    try:
+        long_table = load_config(root / CONFIG_FILE).output.long_table
+    except (OSError, ValueError) as exc:
+        raise GroupInputError(f"cannot read {root / CONFIG_FILE}: {exc}") from None
+    if not long_table:
+        raise GroupInputError(
+            f"{root / CONFIG_FILE} sets output.long_table = false, so the participant run wrote "
+            "no _edges.tsv; the group level reads them. Rerun the participant level with "
+            "output.long_table = true."
         )
     located = _find_records(root)
     if not located:
@@ -362,13 +381,17 @@ def collect_group_inputs(
     unique_descs = list(dict.fromkeys(descs))
     conditions = list(gcfg.conditions)
     subjects = []
+    seen: set[str] = set()
     for participant in sorted({r.participant for r in records}):
-        plans = [
-            (record, plan)
-            for record in records
-            if record.participant == participant
-            for plan in sorted(record.data["Plans"], key=lambda p: p["Label"])
-        ]
+        plans = sorted(
+            (
+                (record, plan)
+                for record in records
+                if record.participant == participant
+                for plan in record.data["Plans"]
+            ),
+            key=lambda item: str(item[1]["Label"]),
+        )
         usable = [(record, plan) for record, plan in plans if plan.get("Skipped") is None]
         if len(usable) > 1:
             labels = ", ".join(plan["Label"] for _, plan in usable)
@@ -382,9 +405,10 @@ def collect_group_inputs(
         record, plan = usable[0] if usable else plans[0]
         if usable:
             skipped = None
-            results, problems = _subject_results(
+            results, problems, present = _subject_results(
                 root, record, plan["Label"], conditions, unique_descs
             )
+            seen |= present
         else:
             skipped, results, problems = f"design_skipped: {plan['Skipped']}", {}, {}
         subjects.append(
@@ -399,5 +423,13 @@ def collect_group_inputs(
                 results=results,
                 problems=problems,
             )
+        )
+    absent = [desc for desc in unique_descs if desc not in seen]
+    if absent and any(s.skipped is None for s in subjects):
+        raise GroupInputError(
+            f"no subject has a result of desc(s) {absent} (no *_conn.json with that Estimator "
+            "for the subjects' plans). Check the spelling of the [group] measures; a control "
+            "result (for example ssgctr, trgc) exists only for the methods in "
+            "controls.time_reversal_methods of the participant configuration."
         )
     return GroupInputs(root=root, analysis_hash=hashes[0], subjects=tuple(subjects))

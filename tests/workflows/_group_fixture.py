@@ -19,7 +19,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
@@ -51,6 +51,7 @@ __all__ = [
     "DEFAULT_DESCS",
     "HEMISPHERES",
     "NODES",
+    "NODE_KINDS",
     "REGIONS",
     "SubjectSpec",
     "default_values",
@@ -65,10 +66,13 @@ __all__ = [
 CONDITIONS = ("MedOff", "MedOn")
 #: Data type directory of every result.
 DATATYPE = "meg"
-#: Default nodes: two regions in two hemispheres.
+#: Default nodes: two regions in two hemispheres. Hemispheres are `ChannelMeta` values
+#: (``"lh"``, ``"rh"``, ``"mid"``, or ``None``), as the participant level writes them.
 NODES = ("M1-L", "STN-L", "M1-R", "STN-R")
 REGIONS = ("M1", "STN", "M1", "STN")
-HEMISPHERES = ("L", "L", "R", "R")
+HEMISPHERES = ("lh", "lh", "rh", "rh")
+#: The ``NodeKinds`` of the default nodes (``node_kinds="auto"``): STN is ``direct``.
+NODE_KINDS = ("cortical", "direct", "cortical", "direct")
 #: The descs `default_values` writes when a `SubjectSpec` gives no values.
 DEFAULT_DESCS = ("ssgc", "ssgctr")
 #: Band limits in Hz written to the sidecars' ``Bands``; other band names get ``null``.
@@ -113,8 +117,17 @@ class SubjectSpec:
         `DEFAULT_DESCS` for `CONDITIONS`.
     nodes : tuple of str
         Node labels (``NodeLabels``).
-    regions, hemispheres : tuple of str or None, or None
-        ``NodeRegions`` and ``NodeHemispheres``, one entry per node; ``None`` omits the field.
+    regions : tuple of str or None, or None
+        ``NodeRegions``, one entry per node (an entry may be ``None``: a node without a
+        region); ``None`` omits the field.
+    hemispheres : tuple of str or None, or None
+        ``NodeHemispheres``, one entry per node, each a `dirconn.data.channels.ChannelMeta`
+        hemisphere: ``"lh"``, ``"rh"``, ``"mid"`` or ``None`` (no hemisphere). ``None`` omits
+        the field.
+    node_kinds : tuple of str, "auto" or None
+        ``NodeKinds``, one of ``"sensor"``, ``"cortical"``, ``"direct"`` per node. ``"auto"``
+        gives ``"direct"`` to a node of region ``STN`` and ``"cortical"`` to every other node
+        (also one without a region); ``None`` omits the field.
     sessions : tuple of str or None
         Sessions: one design record (with one plan) and one set of results per entry; ``None``
         is a subject without sessions.
@@ -130,6 +143,7 @@ class SubjectSpec:
     nodes: tuple[str, ...] = NODES
     regions: tuple[str | None, ...] | None = REGIONS
     hemispheres: tuple[str | None, ...] | None = HEMISPHERES
+    node_kinds: tuple[str, ...] | Literal["auto"] | None = "auto"
     sessions: tuple[str | None, ...] = (None,)
     skipped: str | None = None
     conditions: tuple[str, ...] = CONDITIONS
@@ -266,6 +280,15 @@ def _band(matrix: Any, nodes: Sequence[str], desc: str, band: str) -> Connectivi
     )
 
 
+def _node_kinds(spec: SubjectSpec) -> list[str] | None:
+    if spec.node_kinds is None:
+        return None
+    if spec.node_kinds != "auto":
+        return list(spec.node_kinds)
+    regions = spec.regions if spec.regions is not None else (None,) * len(spec.nodes)
+    return ["direct" if region == "STN" else "cortical" for region in regions]
+
+
 def make_group_output(tmp: Path, *, subjects: Mapping[str, SubjectSpec]) -> Path:
     """Write a participant output of a paired design below ``tmp``.
 
@@ -320,6 +343,7 @@ def make_group_output(tmp: Path, *, subjects: Mapping[str, SubjectSpec]) -> Path
                     task_key=f"{plan.label}:{condition}:{desc}",
                     long_table=True,
                     sfreq=_SFREQ,
+                    node_kinds=_node_kinds(spec),
                     node_regions=spec.regions,
                     node_hemispheres=spec.hemispheres,
                     design=block,
