@@ -476,11 +476,20 @@ def _exact_float_parsing() -> dict[str, str]:
 
 
 def read_edges(path: Path) -> pd.DataFrame:
-    """Read an ``_edges.tsv`` table; ``n/a`` becomes NaN (``significant`` keeps booleans).
+    """Read an ``_edges.tsv`` table; only ``n/a`` becomes NaN (``significant`` keeps booleans).
 
-    Values are read back exactly as written (the table holds the shortest repr of each float).
+    ``source``, ``target`` and ``band`` are read as text, exactly as written: a label such as
+    ``"1"`` stays a string and ``"NA"`` or ``"None"`` is not taken as missing. Values are read
+    back exactly as written (the table holds the shortest repr of each float).
     """
-    return pd.read_csv(path, sep="\t", na_values=["n/a"], **_exact_float_parsing())
+    return pd.read_csv(
+        path,
+        sep="\t",
+        na_values=["n/a"],
+        keep_default_na=False,
+        dtype={"source": str, "target": str, "band": str},
+        **_exact_float_parsing(),
+    )
 
 
 def result_task_key(json_path: Path) -> str | None:
