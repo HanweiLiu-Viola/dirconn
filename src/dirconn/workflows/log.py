@@ -1,4 +1,4 @@
-"""Logging set-up of a pipeline run: ``dirconn.log`` in the run directory plus stderr."""
+"""Logging set-up of a pipeline run: a log file in the run directory plus stderr."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ def _level(verbosity: int) -> int:
     return logging.DEBUG
 
 
-def setup_logging(log_dir: Path, verbosity: int) -> logging.Logger:
-    """Configure the ``dirconn`` logger to write to ``log_dir/dirconn.log`` and to stderr.
+def setup_logging(
+    log_dir: Path, verbosity: int, *, filename: str = "dirconn.log"
+) -> logging.Logger:
+    """Configure the ``dirconn`` logger to write to ``log_dir/<filename>`` and to stderr.
 
     Parameters
     ----------
@@ -31,13 +33,16 @@ def setup_logging(log_dir: Path, verbosity: int) -> logging.Logger:
     verbosity : int
         Level of the stderr handler: ``0`` warnings, ``1`` information, ``2`` or more debug
         messages. The file always receives debug messages.
+    filename : str, optional
+        Name of the log file: ``"dirconn.log"`` for the participant level, ``"group.log"`` for
+        the group level.
 
     Returns
     -------
     logging.Logger
         The ``dirconn`` logger, at level DEBUG and not propagating to the root logger. Calling
         the function again does not add handlers: the stderr handler is kept (with the new
-        level), and the file handler is kept when ``log_dir`` is unchanged and replaced
+        level), and the file handler is kept when the log file is unchanged and replaced
         otherwise. Only handlers installed by this function are touched; `close_logging`
         removes them.
     """
@@ -47,7 +52,7 @@ def setup_logging(log_dir: Path, verbosity: int) -> logging.Logger:
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
     formatter = logging.Formatter(LOG_FORMAT)
-    log_file = (log_dir / "dirconn.log").resolve()
+    log_file = (log_dir / filename).resolve()
 
     stream: logging.Handler | None = None
     has_file = False
