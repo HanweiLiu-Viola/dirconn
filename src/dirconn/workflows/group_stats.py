@@ -16,12 +16,19 @@ The group level tests one value per subject. This module builds those values in 
 
 A subject left out of a test gets a reason from the fixed words of the group level (plan R4):
 ``design_skipped: <text>``, ``missing_result`` and ``stale_result`` come from
-`dirconn.workflows.group_inputs`; this module adds ``excluded_node`` (an edge that touches a node
-of the ``exclude_nodes`` table), ``no_edge`` (no available node pair) and ``hemisphere_mismatch``
-(the two conditions of a paired test have different available node pairs).
+`dirconn.workflows.group_inputs`; this module adds ``excluded_node`` (the only available node
+pairs touch a node of the ``exclude_nodes`` table), ``no_edge`` (no available node pair) and
+``hemisphere_mismatch`` (the two conditions of a paired test have different available node
+pairs).
 
-Missing text values (no session, no region, no hemisphere, not excluded, no reason) are NaN in
-the returned tables; the group outputs write them as ``n/a``.
+Missing text values (no session, no region, no hemisphere, not excluded, no reason) are missing
+in the returned tables: ``None`` in an ``object`` column or NaN in a ``str`` column, depending on
+the pandas version and the column. Test them with `pandas.isna`, not `numpy.isnan`; the group
+outputs write them as ``n/a``.
+
+Every error caused by the data (the participant results, the ``exclude_nodes`` table, or a
+configuration that does not fit them) is a
+`dirconn.workflows.group_inputs.GroupInputError`, so the command line exits with code 2.
 """
 
 from __future__ import annotations
@@ -126,7 +133,8 @@ def read_exclusions(path: Path | None, inputs: GroupInputs) -> pd.DataFrame:
     Raises
     ------
     GroupInputError
-        If the table lacks one of the three columns; if a ``participant_id`` does not start with
+        If the file cannot be read or is empty (0 bytes); if the table lacks one of the three
+        columns; if a ``participant_id`` does not start with
         ``sub-`` or has no ``sub-<label>`` directory in ``inputs.root``; if a ``node`` is not in
         the ``NodeLabels`` of any valid result of that participant (plan R18: a misspelt node
         must not be ignored). A participant without valid results (skipped plan, missing or
@@ -134,7 +142,15 @@ def read_exclusions(path: Path | None, inputs: GroupInputs) -> pd.DataFrame:
     """
     if path is None:
         return pd.DataFrame({column: pd.Series([], dtype=object) for column in EXCLUSION_COLUMNS})
-    table = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    try:
+        table = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    except pd.errors.EmptyDataError:
+        raise GroupInputError(
+            f"the exclude_nodes table {path} is empty; it needs a header line with the columns "
+            f"{list(EXCLUSION_COLUMNS)}."
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise GroupInputError(f"cannot read the exclude_nodes table {path}: {exc}") from None
     missing = [column for column in EXCLUSION_COLUMNS if column not in table.columns]
     if missing:
         raise GroupInputError(
@@ -255,16 +271,20 @@ def subject_table(inputs: GroupInputs, measure: Measure, exclusions: pd.DataFram
     -------
     pandas.DataFrame
         Columns `SUBJECT_COLUMNS`, in this order: ``participant_id`` (``sub-<label>``),
-        ``session`` (``ses-<label>`` or NaN), ``condition``, ``plan``, ``source``, ``target``,
+        ``session`` (``ses-<label>``, missing without a session), ``condition``, ``plan``,
+        ``source``, ``target``,
         ``source_region``, ``target_region``, ``source_hemisphere``, ``target_hemisphere`` (from
-        the sidecar's ``NodeLabels``, ``NodeRegions`` and ``NodeHemispheres``; NaN when the
+        the sidecar's ``NodeLabels``, ``NodeRegions`` and ``NodeHemispheres``; missing when the
         field is absent or the entry is null), ``band``, ``value`` (float, `measure_values`) and
         ``excluded`` (``"excluded_node"`` when the source or the target is excluded for that
-        participant, else NaN). One row per subject, condition, band of the edge table and
+        participant, else missing). Missing values are ``None`` or NaN; test them with
+        `pandas.isna`. One row per subject, condition, band of the edge table and
         ordered node pair. Rows are sorted by participant and condition (both as text); within
         one result they follow the edge table (bands, then pairs, in table order). A skipped
         subject and a ``(condition, measure.desc)`` in the subject's ``problems`` give no rows;
-        their reasons are in `dirconn.workflows.group_inputs.SubjectInputs`.
+        their reasons are in `dirconn.workflows.group_inputs.SubjectInputs`. An edge table
+        without rows also gives no rows, and no reason is recorded for it (not checked in
+        0.3.0: dirconn writes no such table for a result with bands).
 
     Raises
     ------
@@ -302,7 +322,7 @@ def _check_lateral(rows: pd.DataFrame, family: FamilyConfig) -> None:
             first = bad.iloc[0]
             hemisphere = first[f"{end}_hemisphere"]
             shown = None if pd.isna(hemisphere) else hemisphere
-            raise ValueError(
+            raise GroupInputError(
                 f"family {family.name}: node {first[end]!r} of {first['participant_id']} "
                 f"({first['condition']}) has hemisphere {shown!r}; hemispheres = "
                 f"{family.hemispheres!r} needs 'lh' or 'rh' for every node of the source and "
@@ -343,22 +363,28 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
         - ``ipsilateral`` and ``contralateral``: one row per (participant, condition) of the
           table and region pair of ``sources x targets`` (in configuration order, sources
           outer). ``hypothesis`` is ``"<source_region>-><target_region>"``; ``source`` and
-          ``target`` are NaN; ``side`` is ``"ipsi"`` or ``"contra"``.
+          ``target`` are missing; ``side`` is ``"ipsi"`` or ``"contra"``.
         - ``none``: one row per (participant, condition) and matching node pair seen in any
           row of the table. ``hypothesis`` is ``"<source>-><target>"``; ``side`` is
           ``"none"``. The node pairs of one region pair follow their first appearance in the
-          table (the ``NodeLabels`` order of the first subject that has them).
+          table (the ``NodeLabels`` order of the first subject that has them). An excluded edge
+          with a finite value also makes its node pair a hypothesis, so the subject that
+          excluded it is reported with ``"excluded_node"``.
 
         ``value`` is the arithmetic mean (`numpy.mean`, in ``pairs`` order) of the available
-        edges: edges of ``family.band`` that are not excluded and whose value is finite.
-        ``pairs`` lists them as ``"<source>><target>"``, sorted by name and joined by ``";"``.
-        Without an available edge, ``value`` and ``pairs`` are NaN and ``reason`` is
-        ``"no_edge"``; otherwise ``reason`` is NaN. Rows are sorted by participant and
-        condition (as in ``table``), then by hypothesis order.
+        edges: edges of ``family.band`` on the family's side whose value is finite and that are
+        not excluded. An infinite value counts as not available, so the other hemisphere is
+        used (the hand-written ds004998 analysis averages it in; dirconn writes finite values).
+        ``pairs`` lists the available edges as ``"<source>><target>"``, sorted by name and
+        joined by ``";"``. Without an available edge, ``value`` and ``pairs`` are missing
+        (NaN, ``None``) and ``reason`` is ``"excluded_node"`` when an excluded edge on the
+        family's side had a finite value (spec B3.3 step 1), else ``"no_edge"``; with an
+        available edge ``reason`` is missing. Rows are sorted by participant and condition (as
+        in ``table``), then by hypothesis order.
 
     Raises
     ------
-    ValueError
+    GroupInputError
         If ``table`` has rows but none of ``family.band``; with ``ipsilateral`` or
         ``contralateral``, if a node of a selected edge (source region in ``sources``, target
         region in ``targets``, not excluded) has a hemisphere other than ``"lh"`` or ``"rh"``
@@ -371,22 +397,38 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
     rows = table.loc[table["band"] == family.band]
     if rows.empty:
         bands = ", ".join(sorted(str(b) for b in table["band"].unique()))
-        raise ValueError(
+        raise GroupInputError(
             f"family {family.name}: band {family.band!r} is not in the subject table "
             f"(bands: {bands})."
         )
     units = list(dict.fromkeys(zip(rows["participant_id"], rows["condition"], strict=True)))
-    candidates = rows.loc[
-        rows["excluded"].isna()
-        & rows["source_region"].isin(family.sources)
-        & rows["target_region"].isin(family.targets)
-    ]
+    in_family = rows["source_region"].isin(family.sources) & rows["target_region"].isin(
+        family.targets
+    )
+    is_excluded = rows["excluded"].notna()
+    candidates = rows.loc[in_family & ~is_excluded]
+    # Excluded edges that would have been available: their unit gets "excluded_node", not
+    # "no_edge", when nothing else is available (spec B3.3 step 1, plan R4).
+    dropped = rows.loc[in_family & is_excluded & np.isfinite(rows["value"].to_numpy(dtype=float))]
     side = _SIDES[family.hemispheres]
     if side == "none":
-        return _pool_nodes(candidates, units, family)
+        return _pool_nodes(candidates, dropped, units, family)
     _check_lateral(candidates, family)
-    same = candidates["source_hemisphere"] == candidates["target_hemisphere"]
-    candidates = candidates.loc[same if side == "ipsi" else ~same]
+    candidates = candidates.loc[_on_side(candidates, side)]
+    dropped = dropped.loc[
+        dropped["source_hemisphere"].isin(_LATERAL)
+        & dropped["target_hemisphere"].isin(_LATERAL)
+        & _on_side(dropped, side)
+    ]
+    had_edge = set(
+        zip(
+            dropped["participant_id"],
+            dropped["condition"],
+            dropped["source_region"],
+            dropped["target_region"],
+            strict=True,
+        )
+    )
     keys = [
         "participant_id",
         "condition",
@@ -400,7 +442,7 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
         key = counts.index[counts.to_numpy() > 1][0]
         twice = candidates.loc[(candidates[keys] == pd.Series(key, index=keys)).all(axis=1)]
         names = ", ".join(twice["source"] + "->" + twice["target"])
-        raise ValueError(
+        raise GroupInputError(
             f"family {family.name}: {key[0]} ({key[1]}) has more than one edge from region "
             f"{key[2]} ({key[4]}) to region {key[3]} ({key[5]}): {names}. The group level needs "
             "exactly one edge per region pair and hemisphere pair; exclude the extra nodes "
@@ -413,8 +455,12 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
     for pid, condition in units:
         for source_region in family.sources:
             for target_region in family.targets:
-                group = groups.get((pid, condition, source_region, target_region))
+                unit = (pid, condition, source_region, target_region)
+                group = groups.get(unit)
                 value, pairs = (float("nan"), None) if group is None else _pool(group)
+                reason = None
+                if pairs is None:
+                    reason = EXCLUDED_NODE if unit in had_edge else NO_EDGE
                 out.append(
                     {
                         "participant_id": pid,
@@ -427,16 +473,30 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
                         "side": side,
                         "value": value,
                         "pairs": pairs,
-                        "reason": NO_EDGE if pairs is None else None,
+                        "reason": reason,
                     }
                 )
     return pd.DataFrame(out, columns=list(VALUE_COLUMNS))
 
 
+def _on_side(rows: pd.DataFrame, side: str) -> pd.Series:
+    """Whether each edge joins the same (``"ipsi"``) or opposite (``"contra"``) hemispheres."""
+    same = rows["source_hemisphere"] == rows["target_hemisphere"]
+    return same if side == "ipsi" else ~same
+
+
 def _pool_nodes(
-    candidates: pd.DataFrame, units: list[tuple[str, str]], family: FamilyConfig
+    candidates: pd.DataFrame,
+    dropped: pd.DataFrame,
+    units: list[tuple[str, str]],
+    family: FamilyConfig,
 ) -> pd.DataFrame:
-    """`region_values` for ``hemispheres = "none"``: one hypothesis per node pair."""
+    """`region_values` for ``hemispheres = "none"``: one hypothesis per node pair.
+
+    ``candidates`` are the edges that are not excluded; ``dropped`` the excluded edges with a
+    finite value. Both make node pairs hypotheses, in table order; only ``candidates`` must have
+    one region pair per node pair (an excluded node is a way out of a conflict).
+    """
     regions: dict[tuple[str, str], tuple[str, str]] = {}
     for s, t, sr, tr in zip(
         candidates["source"],
@@ -446,13 +506,26 @@ def _pool_nodes(
         strict=True,
     ):
         if regions.setdefault((s, t), (sr, tr)) != (sr, tr):
-            raise ValueError(
+            raise GroupInputError(
                 f"family {family.name}: the edge {s}->{t} has regions {regions[(s, t)]} in one "
                 f"result and {(sr, tr)} in another."
             )
+    seen = sorted(
+        zip(
+            [*candidates.index, *dropped.index],
+            [*candidates["source"], *dropped["source"]],
+            [*candidates["target"], *dropped["target"]],
+            [*candidates["source_region"], *dropped["source_region"]],
+            [*candidates["target_region"], *dropped["target_region"]],
+            strict=True,
+        )
+    )
+    for _, s, t, sr, tr in seen:
+        regions.setdefault((s, t), (sr, tr))
+    first = list(dict.fromkeys((s, t) for _, s, t, _, _ in seen))
     order = {region: k for k, region in enumerate(family.sources)}
     order_t = {region: k for k, region in enumerate(family.targets)}
-    hypotheses = sorted(regions, key=lambda st: (order[regions[st][0]], order_t[regions[st][1]]))
+    hypotheses = sorted(first, key=lambda st: (order[regions[st][0]], order_t[regions[st][1]]))
     values = {
         (pid, condition, s, t): value
         for pid, condition, s, t, value in zip(
@@ -464,11 +537,23 @@ def _pool_nodes(
             strict=True,
         )
     }
+    had_edge = set(
+        zip(
+            dropped["participant_id"],
+            dropped["condition"],
+            dropped["source"],
+            dropped["target"],
+            strict=True,
+        )
+    )
     out = []
     for pid, condition in units:
         for s, t in hypotheses:
             value = float(values.get((pid, condition, s, t), float("nan")))
             available = bool(np.isfinite(value))
+            reason = None
+            if not available:
+                reason = EXCLUDED_NODE if (pid, condition, s, t) in had_edge else NO_EDGE
             out.append(
                 {
                     "participant_id": pid,
@@ -481,7 +566,7 @@ def _pool_nodes(
                     "side": "none",
                     "value": value if available else float("nan"),
                     "pairs": f"{s}{_PAIR_SEP}{t}" if available else None,
-                    "reason": None if available else NO_EDGE,
+                    "reason": reason,
                 }
             )
     return pd.DataFrame(out, columns=list(VALUE_COLUMNS))
@@ -507,9 +592,13 @@ def test_vector(
     pandas.Series
         Float values indexed by ``participant_id`` (sorted), named ``hypothesis``.
     dict of str to str
-        The participants left out, sorted, with their reason: ``"no_edge"`` when a needed value
-        is NaN; for ``diff``, ``"hemisphere_mismatch"`` when the two conditions have different
-        ``pairs``. A participant without a row for a needed condition is in neither output:
+        The participants left out, sorted, with their reason. When a needed value is NaN, the
+        reason is the ``reason`` of that row (``"excluded_node"`` or ``"no_edge"``; for
+        ``diff``, the first one given, condition ``a`` first). For ``diff``,
+        ``"hemisphere_mismatch"`` when the two conditions have different ``pairs``: the node
+        pairs are compared, so two conditions with the same hemisphere pairs but different node
+        labels also differ. A participant without a row for a needed condition is in neither
+        output:
         its condition was skipped, missing or stale (`dirconn.workflows.group_inputs`), and the
         caller takes the reason from there.
 
@@ -517,7 +606,7 @@ def test_vector(
     ------
     ValueError
         If ``values`` has rows but none of ``hypothesis``, or a (participant, condition) has more
-        than one row of ``hypothesis``.
+        than one row of ``hypothesis``: the arguments do not come from `region_values`.
     """
     rows = values.loc[values["hypothesis"] == hypothesis]
     if rows.empty and not values.empty:
@@ -527,9 +616,14 @@ def test_vector(
             f"hypothesis {hypothesis!r} has more than one row per subject and condition."
         )
     by_key = {
-        (pid, condition): (value, pairs)
-        for pid, condition, value, pairs in zip(
-            rows["participant_id"], rows["condition"], rows["value"], rows["pairs"], strict=True
+        (pid, condition): (value, pairs, reason)
+        for pid, condition, value, pairs, reason in zip(
+            rows["participant_id"],
+            rows["condition"],
+            rows["value"],
+            rows["pairs"],
+            rows["reason"],
+            strict=True,
         )
     }
     needed = [test.a] if test.kind == "zero" else [test.a, str(test.b)]
@@ -539,8 +633,13 @@ def test_vector(
         if any((pid, c) not in by_key for c in needed):
             continue
         found = [by_key[(pid, c)] for c in needed]
-        if any(not np.isfinite(value) for value, _ in found):
-            excluded[pid] = NO_EDGE
+        if any(not np.isfinite(value) for value, _, _ in found):
+            reasons = [
+                str(reason)
+                for value, _, reason in found
+                if not np.isfinite(value) and not pd.isna(reason)
+            ]
+            excluded[pid] = reasons[0] if reasons else NO_EDGE
         elif len(found) == 2 and found[0][1] != found[1][1]:
             excluded[pid] = HEMISPHERE_MISMATCH
         else:

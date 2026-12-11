@@ -143,6 +143,13 @@ def _one(values: pd.DataFrame, pid: str, condition: str, hypothesis: str) -> pd.
     return row.iloc[0]
 
 
+def _exclude(table: pd.DataFrame, pid: str, *nodes: str) -> pd.DataFrame:
+    """Mark the edges of ``pid`` that touch ``nodes`` as excluded, as `subject_table` does."""
+    touches = table["source"].isin(nodes) | table["target"].isin(nodes)
+    table.loc[table["participant_id"].eq(pid) & touches, "excluded"] = "excluded_node"
+    return table
+
+
 # Edge values: ipsilateral 1.0 (left) and 3.0 (right); contralateral 5.0 and 7.0.
 EDGES = {
     ("M1-L", "STN-L"): 1.0,
@@ -253,7 +260,7 @@ def test_missing_or_mid_hemisphere_is_an_error(hemisphere, side):
     meta = {**META, "M1-R": ("M1", hemisphere)}
     table = _table(_rows("sub-01", "MedOff", ALL, EDGES, meta=meta))
 
-    with pytest.raises(ValueError, match="M1-R"):
+    with pytest.raises(GroupInputError, match="M1-R"):
         region_values(table, _family(side))
     values = region_values(table, _family("none"))
     assert len(values) == 4
@@ -289,7 +296,7 @@ def test_none_keeps_every_edge():
 
 def test_two_edges_per_hemisphere_pair_is_an_error():
     table = _table(_rows("sub-01", "MedOff", (*ALL, "M1b-L"), EDGES))
-    with pytest.raises(ValueError, match="more than one edge"):
+    with pytest.raises(GroupInputError, match="more than one edge"):
         region_values(table, _family("ipsilateral"))
 
 
@@ -306,8 +313,140 @@ def test_region_values_skip_excluded_rows_and_other_bands():
     assert row["pairs"] == "M1-L>STN-L"
 
 
+def test_ipsilateral_excluded_nodes_give_excluded_node():
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows("sub-01", "MedOn", ALL, EDGES),
+        _rows("sub-02", "MedOff", ALL, EDGES),
+        _rows("sub-02", "MedOn", ALL, EDGES),
+        _rows("sub-03", "MedOff", NO_STN, EDGES),
+        _rows("sub-03", "MedOn", NO_STN, EDGES),
+    )
+    _exclude(table, "sub-01", "M1-L", "M1-R")  # both sides excluded
+    _exclude(table, "sub-02", "STN-R")  # one side excluded, the other available
+    values = region_values(table, _family("ipsilateral"))
+
+    sub01 = _one(values, "sub-01", "MedOff", "M1->STN")
+    assert np.isnan(sub01["value"]) and pd.isna(sub01["pairs"])
+    assert sub01["reason"] == "excluded_node"
+    sub02 = _one(values, "sub-02", "MedOff", "M1->STN")
+    assert (sub02["value"], sub02["pairs"]) == (1.0, "M1-L>STN-L")
+    assert pd.isna(sub02["reason"])
+    assert _one(values, "sub-03", "MedOff", "M1->STN")["reason"] == "no_edge"
+
+    for test in ("zero:MedOff", "MedOn-MedOff"):
+        vector, excluded = test_vector(values, "M1->STN", _test(test))
+        assert list(vector.index) == ["sub-02"]
+        assert excluded == {"sub-01": "excluded_node", "sub-03": "no_edge"}
+
+
+def test_contralateral_excluded_nodes_give_excluded_node():
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows("sub-02", "MedOff", LEFT_STN, EDGES),
+    )
+    _exclude(table, "sub-01", "STN-L")  # M1-L>STN-R stays available
+    _exclude(table, "sub-02", "STN-L")  # its only contralateral edge was M1-R>STN-L
+    values = region_values(table, _family("contralateral"))
+
+    sub01 = _one(values, "sub-01", "MedOff", "M1->STN")
+    assert (sub01["value"], sub01["pairs"]) == (5.0, "M1-L>STN-R")
+    assert _one(values, "sub-02", "MedOff", "M1->STN")["reason"] == "excluded_node"
+    vector, excluded = test_vector(values, "M1->STN", _test("zero:MedOff"))
+    assert vector.to_dict() == {"sub-01": 5.0}
+    assert excluded == {"sub-02": "excluded_node"}
+
+
+def test_none_excluded_node_gives_excluded_node():
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows("sub-01", "MedOn", ALL, EDGES),
+        _rows("sub-02", "MedOff", LEFT_STN, EDGES),
+        _rows("sub-02", "MedOn", LEFT_STN, EDGES),
+    )
+    _exclude(table, "sub-01", "M1-R")
+    values = region_values(table, _family("none"))
+
+    sub01 = values.loc[values["participant_id"].eq("sub-01") & values["condition"].eq("MedOff")]
+    # M1-R->STN-R exists only in sub-01, where it is excluded: still a hypothesis.
+    assert list(sub01["hypothesis"]) == ["M1-L->STN-L", "M1-L->STN-R", "M1-R->STN-L", "M1-R->STN-R"]
+    assert list(sub01["reason"].fillna("missing")) == [
+        "missing",
+        "missing",
+        "excluded_node",
+        "excluded_node",
+    ]
+    assert _one(values, "sub-02", "MedOff", "M1-L->STN-R")["reason"] == "no_edge"
+    assert _one(values, "sub-02", "MedOff", "M1-R->STN-R")["reason"] == "no_edge"
+
+    vector, excluded = test_vector(values, "M1-R->STN-L", _test("MedOn-MedOff"))
+    assert vector.to_dict() == {"sub-02": 0.0}
+    assert excluded == {"sub-01": "excluded_node"}
+    vector, excluded = test_vector(values, "M1-L->STN-R", _test("zero:MedOn"))
+    assert vector.to_dict() == {"sub-01": 5.0}
+    assert excluded == {"sub-02": "no_edge"}
+
+
+def test_none_order_is_first_appearance_not_alphabetical():
+    # Ruling 13 (m2): with a non-alphabetical NodeLabels order, the hypotheses keep it.
+    nodes = ("M1-R", "STN-R", "M1-L", "STN-L")
+    table = _table(_rows("sub-01", "MedOff", nodes, EDGES))
+    values = region_values(table, _family("none"))
+    assert list(values["hypothesis"]) == [
+        "M1-R->STN-R",
+        "M1-R->STN-L",
+        "M1-L->STN-R",
+        "M1-L->STN-L",
+    ]
+
+
+def test_none_region_conflict_is_an_error():
+    other = {**META, "STN-L": ("GPi", "lh")}
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows("sub-02", "MedOff", ALL, EDGES, meta=other),
+    )
+    with pytest.raises(GroupInputError, match="M1-L->STN-L"):
+        region_values(table, _family("none", targets=["STN", "GPi"]))
+
+
+def test_participant_without_a_needed_condition_is_in_neither_output():
+    # Ruling 13 (m3): Task 7 adds the reason (missing_result, stale_result, design_skipped).
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows("sub-01", "MedOn", ALL, EDGES),
+        _rows("sub-02", "MedOff", ALL, EDGES),
+    )
+    values = region_values(table, _family("ipsilateral"))
+
+    vector, excluded = test_vector(values, "M1->STN", _test("MedOn-MedOff"))
+    assert vector.to_dict() == {"sub-01": 0.0}
+    assert excluded == {}
+    vector, excluded = test_vector(values, "M1->STN", _test("zero:MedOn"))
+    assert list(vector.index) == ["sub-01"]
+    assert excluded == {}
+    vector, excluded = test_vector(values, "M1->STN", _test("zero:MedOff"))
+    assert list(vector.index) == ["sub-01", "sub-02"]
+
+
+def test_mismatch_with_pair_sets_of_the_same_size():
+    # Ruling 13 (m12): left only in MedOff, right only in MedOn.
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, {("M1-L", "STN-L"): 1.0}),
+        _rows("sub-01", "MedOn", ALL, {("M1-R", "STN-R"): 3.0}),
+    )
+    table.loc[table["value"] >= 100.0, "value"] = float("nan")
+    values = region_values(table, _family("ipsilateral"))
+    assert _one(values, "sub-01", "MedOff", "M1->STN")["pairs"] == "M1-L>STN-L"
+    assert _one(values, "sub-01", "MedOn", "M1->STN")["pairs"] == "M1-R>STN-R"
+
+    vector, excluded = test_vector(values, "M1->STN", _test("MedOn-MedOff"))
+    assert vector.empty
+    assert excluded == {"sub-01": "hemisphere_mismatch"}
+
+
 def test_region_values_refuse_a_band_that_is_not_in_the_table():
-    with pytest.raises(ValueError, match="gamma"):
+    with pytest.raises(GroupInputError, match="gamma"):
         region_values(_two_subjects(), _family("ipsilateral", band="gamma"))
 
 
@@ -391,6 +530,39 @@ def test_exclusions_of_a_filtered_participant_are_dropped(tmp_path):
     inputs = collect_group_inputs(root, group_config(), ["ssgc"], participant_labels=["01"])
     path = _write(tmp_path / "exclusions.tsv", "participant_id\tnode\treason\nsub-02\tSMA-L\tx\n")
     assert read_exclusions(path, inputs).empty
+
+
+def test_exclusions_missing_or_empty_file_is_an_error(tmp_path):
+    inputs = _inputs(tmp_path / "out")
+    with pytest.raises(GroupInputError, match="cannot read"):
+        read_exclusions(tmp_path / "absent.tsv", inputs)
+    with pytest.raises(GroupInputError, match="empty"):
+        read_exclusions(_write(tmp_path / "empty.tsv", ""), inputs)
+
+
+def test_exclusions_of_a_participant_without_results_are_kept(tmp_path):
+    # D5: a skipped subject has no NodeLabels to check against; its rows stay.
+    subjects = {"01": SubjectSpec(), "02": SubjectSpec(skipped="too little valid data")}
+    root = make_group_output(tmp_path / "out", subjects=subjects)
+    inputs = collect_group_inputs(root, group_config(), ["ssgc"])
+    assert inputs.subjects[1].skipped is not None
+    path = _write(tmp_path / "exclusions.tsv", "participant_id\tnode\treason\nsub-02\tSMA-L\tx\n")
+    assert read_exclusions(path, inputs).to_dict("records") == [
+        {"participant_id": "sub-02", "node": "SMA-L", "reason": "x"}
+    ]
+
+
+def test_subject_table_session_has_the_ses_prefix(tmp_path):
+    # D2: session is written as ses-<label>, like participant_id's sub-<label>.
+    subjects = {"01": SubjectSpec(sessions=("1",)), "02": SubjectSpec()}
+    root = make_group_output(tmp_path / "out", subjects=subjects)
+    inputs = collect_group_inputs(root, group_config(), ["ssgc"])
+    table = subject_table(inputs, parse_measure("ssgc"), read_exclusions(None, inputs))
+
+    sub01 = table.loc[table["participant_id"].eq("sub-01")]
+    assert set(sub01["session"]) == {"ses-1"}
+    assert set(sub01["plan"]) == {"sub-01_ses-1_datatype-meg"}
+    assert table.loc[table["participant_id"].eq("sub-02"), "session"].isna().all()
 
 
 def _value(pid: str, condition: str, s: str, t: str) -> float:
