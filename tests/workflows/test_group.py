@@ -7,7 +7,7 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import numpy as np
 import pandas as pd
@@ -21,7 +21,7 @@ from dirconn.workflows.group_config import (
     group_config_hash,
     load_group_config,
 )
-from dirconn.workflows.group_inputs import collect_group_inputs
+from dirconn.workflows.group_inputs import GroupInputError, collect_group_inputs
 from dirconn.workflows.group_stats import (
     family_stats,
     matrix_panels,
@@ -144,6 +144,15 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _assert_relative_posix(*paths: str) -> None:
+    """Assert provenance paths are relative to the derivatives root and use ``/``."""
+    for path in paths:
+        assert "\\" not in path, path
+        assert not PurePosixPath(path).is_absolute(), path
+        assert not PureWindowsPath(path).is_absolute(), path
+        assert not PureWindowsPath(path).drive, path
+
+
 def _text_table(path: Path) -> pd.DataFrame:
     """Read a TSV with every cell as written (``n/a`` stays text)."""
     return pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
@@ -184,9 +193,12 @@ def test_outputs_and_provenance(tmp_path):
         assert entry["Sha256"] == _sha256(root / entry["Sidecar"])
         assert entry["EdgesSha256"] == _sha256(root / entry["Edges"])
         assert entry["TaskKey"].endswith(f":{entry['Condition']}:ssgctr")
+        assert entry["Session"] is None
+        _assert_relative_posix(entry["Sidecar"], entry["Edges"])
     assert len(prov["DesignRecords"]) == N_SUBJECTS
     for entry in prov["DesignRecords"]:
         assert entry["Sha256"] == _sha256(root / entry["Path"])
+        _assert_relative_posix(entry["Path"])
 
     gcfg, ignored = load_group_config(config)
     assert prov["GroupConfigHash"] == group_config_hash(gcfg)
@@ -201,6 +213,7 @@ def test_outputs_and_provenance(tmp_path):
         "Written": "exclusions.tsv",
         "Sha256": _sha256(exclusions),
     }
+    assert "\\" not in prov["ExcludeNodes"]["Path"]
     # 2 family tests x 1 hypothesis, then one entry per matrix test.
     assert [t.get("FamilyId", t.get("Matrix")) for t in prov["Tests"]] == [
         "direction/ipsi/ssgctr/zero:MedOff",
@@ -273,9 +286,20 @@ def test_tsv_layout(tmp_path):
     assert panel.columns[:4].tolist() == ["i", "j", "source", "target"]
 
 
+def _same_floats(a: pd.Series, b: pd.Series) -> bool:
+    """Equal values (NaN equal to NaN) and the same sign bits, so ``-0.0`` differs from ``0.0``."""
+    x, y = a.to_numpy(float), b.to_numpy(float)
+    return np.array_equal(x, y, equal_nan=True) and np.array_equal(np.signbit(x), np.signbit(y))
+
+
 def test_tsv_round_trip(tmp_path):
     out = tmp_path / "out"
-    root = make_group_output(out, subjects=_subjects())
+    # One edge of sub-01 is -0.0 (its reverse 0.0): the sign of zero must survive the file.
+    values = _values(1)
+    contrast = values[("MedOff", "ssgctr")]["beta"]
+    contrast[0, 1], contrast[1, 0] = -0.0, 0.0
+    subjects = _subjects(**{"01": SubjectSpec(values=values)})
+    root = make_group_output(out, subjects=subjects)
     config = _config(tmp_path / "group.toml")
     summary = _run(out, config)
 
@@ -291,17 +315,15 @@ def test_tsv_round_trip(tmp_path):
     back = read_edges(summary.group_dir / "desc-direction_stats.tsv")
     assert stats["p"].notna().all()
     for column in ("p", "p_adj", "median", "q1", "q3", "mean", "rbc"):
-        assert np.array_equal(
-            back[column].to_numpy(float), stats[column].to_numpy(float), equal_nan=True
-        ), column
+        assert _same_floats(back[column], stats[column]), column
     for label, panel in panels.items():
         back = read_edges(summary.group_dir / f"desc-trgcMatrix_{label}_matrix.tsv")
-        for column in ("p", "p_adj", "median", "q1", "q3", "rbc"):
-            assert np.array_equal(
-                back[column].to_numpy(float), panel[column].to_numpy(float), equal_nan=True
-            ), (label, column)
+        for column in ("p", "p_adj", "median", "q1", "q3", "mean", "rbc"):
+            assert _same_floats(back[column], panel[column]), (label, column)
+    value = table["value"].to_numpy(float)
+    assert ((value == 0) & np.signbit(value)).any()
     back = read_edges(summary.group_dir / "desc-ssgctr_subjects.tsv")
-    assert np.array_equal(back["value"].to_numpy(float), table["value"].to_numpy(float))
+    assert _same_floats(back["value"], table["value"])
 
 
 def test_participant_files_are_untouched(tmp_path):
@@ -337,21 +359,126 @@ def test_rerun_replaces_group_dir(tmp_path):
 def test_failure_keeps_the_previous_group_dir(tmp_path, monkeypatch):
     out = tmp_path / "out"
     root = make_group_output(out, subjects=_subjects())
-    config = _config(tmp_path / "group.toml")
-    first = _run(out, config)
+    first = _run(out, _config(tmp_path / "a" / "group.toml"))
     before = _tree(first.group_dir)
 
     def boom(*args, **kwargs):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(group_module, "matrix_panels", boom)
+    # Another configuration: a run writing into group/ would leave desc-ssgc_subjects.tsv.
     with pytest.raises(RuntimeError, match="boom"):
-        _run(out, config)
+        _run(out, _config(tmp_path / "b" / "group.toml", measures=("ssgctr", "ssgc")))
+    assert not _file_handlers()
     assert _tree(root / "group") == before
     assert not list(root.glob("group.old-*"))
     # Plan R17: the temporary directory of the failed run stays for inspection.
     assert [p.name for p in root.glob("group.tmp-*")] == [f"group.tmp-{os.getpid()}"]
-    assert len(list((root / "logs").glob("group-run-*"))) == 2
+    runs = sorted((root / "logs").glob("group-run-*"))
+    assert len(runs) == 2
+    # The traceback is in the log of the failed run (DEBUG level).
+    assert any("RuntimeError: boom" in (r / "group.log").read_text("utf-8") for r in runs)
+
+
+def _file_handlers() -> list[logging.Handler]:
+    logger = logging.getLogger("dirconn")
+    return [h for h in logger.handlers if isinstance(h, logging.FileHandler)]
+
+
+@pytest.mark.parametrize("blocked", ["first", "second"])
+def test_a_blocked_swap_keeps_group_dir_and_says_why(tmp_path, monkeypatch, blocked):
+    """Ruling 17: a rename that fails (a file held open on Windows) is logged and re-raised."""
+    out = tmp_path / "out"
+    root = make_group_output(out, subjects=_subjects())
+    first = _run(out, _config(tmp_path / "a" / "group.toml"))
+    before = _tree(first.group_dir)
+    group_dir = root / "group"
+    real = os.replace
+
+    def replace(src, dst):
+        # first: group/ -> group.old-<pid>; second: group.tmp-<pid> -> group/
+        if (blocked == "first" and Path(src) == group_dir) or (
+            blocked == "second" and Path(dst) == group_dir and "tmp" in Path(src).name
+        ):
+            raise PermissionError(13, "Access is denied")
+        real(src, dst)
+
+    monkeypatch.setattr(group_module.os, "replace", replace)
+    with pytest.raises(PermissionError):
+        _run(out, _config(tmp_path / "b" / "group.toml", measures=("ssgctr", "ssgc")))
+    monkeypatch.undo()
+
+    assert not _file_handlers()
+    # The second rename failed: the old directory was renamed back (rollback).
+    assert _tree(group_dir) == before
+    assert not list(root.glob("group.old-*"))
+    tmp = root / f"group.tmp-{os.getpid()}"
+    assert (tmp / "desc-ssgc_subjects.tsv").is_file()
+    # The failed run wrote no provenance copy.
+    (failed,) = [
+        p for p in (root / "logs").glob("group-run-*") if not (p / "provenance.json").exists()
+    ]
+    log = (failed / "group.log").read_text(encoding="utf-8")
+    error = next(line for line in log.splitlines() if " ERROR " in line)
+    assert str(group_dir) in error
+    assert "Close the files" in error
+    assert str(tmp) in error
+
+
+def test_an_error_after_the_run_dir_is_in_the_log(tmp_path):
+    out = tmp_path / "out"
+    make_group_output(out, subjects=_subjects())
+    rows = "participant_id\tnode\treason\nsub-01\tSMA-L\tnoisy\n"
+    with pytest.raises(GroupInputError, match="SMA-L"):
+        _run(out, _config(tmp_path / "group.toml", exclusions=rows))
+    (run_dir,) = (out / "dirconn" / "logs").glob("group-run-*")
+    log = (run_dir / "group.log").read_text(encoding="utf-8")
+    assert "GroupInputError" in log
+    assert "SMA-L" in log
+
+
+def test_leftovers_of_other_runs_are_reported_and_kept(tmp_path):
+    """Ruling 18: group.tmp-* and group.old-* of other process ids stay, with a warning."""
+    out = tmp_path / "out"
+    root = make_group_output(out, subjects=_subjects())
+    _run(out, _config(tmp_path / "group.toml"))
+    others = [root / "group.tmp-99999", root / "group.old-99998"]
+    for path in others:
+        path.mkdir()
+        (path / "x.tsv").write_text("x\n", encoding="utf-8")
+    summary = _run(out, _config(tmp_path / "group.toml"))
+    log = (summary.run_dir / "group.log").read_text(encoding="utf-8")
+    for path in others:
+        assert (path / "x.tsv").is_file()
+        assert any(" WARNING " in line and str(path) in line for line in log.splitlines())
+
+
+def test_leftovers_of_this_process_id_are_deleted(tmp_path):
+    out = tmp_path / "out"
+    root = make_group_output(out, subjects=_subjects())
+    _run(out, _config(tmp_path / "group.toml"))
+    mine = [root / f"group.tmp-{os.getpid()}", root / f"group.old-{os.getpid()}"]
+    for path in mine:
+        path.mkdir()
+        (path / "stray.tsv").write_text("x\n", encoding="utf-8")
+    summary = _run(out, _config(tmp_path / "group.toml"))
+    assert not any(path.exists() for path in mine)
+    assert not (summary.group_dir / "stray.tsv").exists()
+
+
+def test_a_lone_group_old_is_refused(tmp_path):
+    """Ruling 18: without group/, a group.old-* may be the only complete copy; keep it."""
+    out = tmp_path / "out"
+    root = make_group_output(out, subjects=_subjects())
+    first = _run(out, _config(tmp_path / "group.toml"))
+    lone = root / f"group.old-{os.getpid()}"
+    os.replace(first.group_dir, lone)
+    before = _tree(lone)
+    with pytest.raises(GroupInputError, match="Rename it back"):
+        _run(out, _config(tmp_path / "group.toml"))
+    assert _tree(lone) == before
+    assert not (root / "group").exists()
+    assert not list(root.glob("group.tmp-*"))
 
 
 def test_skipped_and_problem_subjects_are_in_the_provenance(tmp_path):
@@ -372,6 +499,8 @@ def test_skipped_and_problem_subjects_are_in_the_provenance(tmp_path):
     sidecar.write_text(json.dumps(meta), encoding="utf-8")
 
     summary = _run(out, _config(tmp_path / "group.toml", matrix=False))
+    # n_subjects counts the skipped subject too.
+    assert summary.n_subjects == 7
     prov = json.loads((summary.group_dir / "provenance.json").read_text(encoding="utf-8"))
     zero, diff = prov["Tests"]
     assert zero["FamilyId"] == "direction/ipsi/ssgctr/zero:MedOff"
@@ -428,6 +557,26 @@ def test_node_exclusions_are_in_the_provenance(tmp_path):
     assert prov["Excluded"]["Tests"] == {"sub-01": ["excluded_node"]}
 
 
+def test_exclusions_digest_is_of_the_bytes_read(tmp_path, monkeypatch):
+    """M4: the table is hashed when it is read, not after the computation."""
+    out = tmp_path / "out"
+    make_group_output(out, subjects=_subjects())
+    rows = "participant_id\tnode\treason\nsub-01\tSTN-L\tnoisy\n"
+    config = _config(tmp_path / "group.toml", exclusions=rows)
+    table = tmp_path / "exclusions.tsv"
+    read = _sha256(table)
+    real = group_module.matrix_panels
+
+    def edit_then_run(*args, **kwargs):
+        table.write_text(rows + "sub-02\tSTN-L\tnoisy\n", encoding="utf-8", newline="\n")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(group_module, "matrix_panels", edit_then_run)
+    summary = _run(out, config)
+    prov = json.loads((summary.group_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert prov["ExcludeNodes"]["Sha256"] == read != _sha256(table)
+
+
 def test_no_test_with_five_subjects_warns_and_exits_zero(tmp_path):
     out = tmp_path / "out"
     make_group_output(out, subjects=_subjects(n=3))
@@ -436,8 +585,27 @@ def test_no_test_with_five_subjects_warns_and_exits_zero(tmp_path):
     assert summary.n_tests == 0
     assert summary.n_subjects == 3
     log = (summary.run_dir / "group.log").read_text(encoding="utf-8")
-    assert "WARNING" in log
-    assert "no test" in log
+    warning = next(line for line in log.splitlines() if " WARNING " in line)
+    # The text covers both reasons for no p-value: n < 5 and all differences zero (R8).
+    assert "no test has a p-value" in warning
+    assert "fewer than five subjects" in warning
+    assert "every difference is zero" in warning
+
+
+def test_sessions_are_in_the_provenance(tmp_path):
+    out = tmp_path / "out"
+    subjects = {
+        f"{k:02d}": SubjectSpec(values=_values(k), sessions=("1",))
+        for k in range(1, N_SUBJECTS + 1)
+    }
+    root = make_group_output(out, subjects=subjects)
+    summary = _run(out, _config(tmp_path / "group.toml", matrix=False))
+    prov = json.loads((summary.group_dir / "provenance.json").read_text(encoding="utf-8"))
+    assert {entry["Session"] for entry in prov["Inputs"]} == {"ses-1"}
+    for entry in prov["DesignRecords"]:
+        assert entry["Path"].startswith(f"{entry['Participant']}/ses-1/")
+        assert entry["Sha256"] == _sha256(root / entry["Path"])
+    assert set(_text_table(summary.group_dir / "desc-ssgctr_subjects.tsv")["session"]) == {"ses-1"}
 
 
 def test_filters_reach_the_inputs(tmp_path):

@@ -38,7 +38,7 @@ from dirconn.workflows.group_config import (
     group_config_hash,
     parse_test,
 )
-from dirconn.workflows.group_inputs import GroupInputs, collect_group_inputs
+from dirconn.workflows.group_inputs import GroupInputError, GroupInputs, collect_group_inputs
 from dirconn.workflows.group_stats import (
     family_stats,
     matrix_panels,
@@ -255,6 +255,36 @@ def _write_outputs(
     return tests, n_tests
 
 
+def _check_leftovers(root: Path, group_dir: Path, tmp: Path, old: Path) -> None:
+    """Handle the ``group.tmp-*`` and ``group.old-*`` directories of earlier runs (plan R17).
+
+    Raises `GroupInputError` when ``group_dir`` is missing and a ``group.old-*`` exists: an
+    earlier run stopped between its two renames, and that directory may be the only complete
+    copy. Otherwise deletes ``tmp`` and ``old`` (this process id) and logs a warning for the
+    directories of other process ids, which stay.
+    """
+    olds = sorted(p for p in root.glob(f"{GROUP_DIR}.old-*") if p.is_dir())
+    if olds and not group_dir.exists():
+        names = ", ".join(str(p) for p in olds)
+        raise GroupInputError(
+            f"{group_dir} does not exist, but {names} does: an earlier group run stopped while "
+            f"it replaced {GROUP_DIR}/, and that directory may be the only complete copy of the "
+            f"outputs. Rename it back to {GROUP_DIR}/ or delete it, and run again."
+        )
+    for leftover in (tmp, old):  # from an earlier process with the same id
+        if leftover.exists():
+            shutil.rmtree(leftover)
+    others = sorted(
+        p for pattern in (f"{GROUP_DIR}.tmp-*", f"{GROUP_DIR}.old-*") for p in root.glob(pattern)
+    )
+    for path in others:
+        _log.warning(
+            "%s is left from an earlier group run that did not finish; it is not used and may "
+            "be deleted.",
+            path,
+        )
+
+
 def _swap(new: Path, target: Path, old: Path) -> None:
     """Put the directory ``new`` in the place of ``target``; delete the previous ``target``."""
     had_target = target.exists()
@@ -308,16 +338,23 @@ def run_group(
     -------
     GroupSummary
         The run directory, the output directory and the counts. ``exit_code`` is always ``0``;
-        a run in which no test has a p-value (fewer than five subjects everywhere) logs a
-        warning.
+        a run in which no test has a p-value (fewer than five subjects with values, or every
+        difference zero, everywhere) logs a warning.
 
     Raises
     ------
     GroupInputError
         If the participant output cannot be used, or a data check of
-        `dirconn.workflows.group_stats` fails. Not caught here: the command line maps it to
-        exit code 2. It is raised before the run directory is made when the inputs cannot be
-        collected; later, the run directory and ``group.log`` stay.
+        `dirconn.workflows.group_stats` fails; if ``group/`` is missing while a
+        ``group.old-*`` directory exists (an earlier run stopped between its two renames:
+        that directory may be the only complete copy, so it is neither deleted nor
+        replaced). Not caught here: the command line maps it to exit code 2. It is raised
+        before the run directory is made when the inputs cannot be collected; later, the run
+        directory and ``group.log`` (with the traceback at DEBUG level) stay.
+    OSError
+        If ``group/`` cannot be replaced, for example because a program holds a file in it
+        open (Windows). ``group.log`` then holds an ERROR naming ``group/`` and the
+        ``group.tmp-<pid>/`` directory with the new outputs; the old ``group/`` is unchanged.
 
     Notes
     -----
@@ -367,7 +404,11 @@ def run_group(
     ``group/`` is replaced whole (plan R17): the outputs are written into
     ``group.tmp-<pid>/``; then the old ``group/`` is renamed ``group.old-<pid>/``, the new
     directory is renamed ``group/`` and the old one is deleted. If anything fails before the
-    swap, the old ``group/`` is not touched and ``group.tmp-<pid>/`` stays for inspection.
+    swap, the old ``group/`` is not touched and ``group.tmp-<pid>/`` stays for inspection. If
+    the second rename fails, the old directory is renamed back to ``group/``. Before it
+    computes, a run deletes the ``group.tmp-<pid>/`` and ``group.old-<pid>/`` of its own
+    process id (left by an earlier process with the same id; ``group/`` exists then) and logs a
+    WARNING for those of other process ids, which it leaves in place (they may be deleted).
     Two group runs on one output directory at the same time are not supported. ``group.html``
     is not written here. Nothing below ``sub-*`` and no ``dirconn.toml`` is written.
     """
@@ -397,23 +438,19 @@ def run_group(
                 ", ".join(ignored_sections),
             )
         shutil.copyfile(config_path, run_dir / CONFIG_COPY)
+        _check_leftovers(root, group_dir, tmp, old)
         written = gcfg.exclude_nodes
         table_path = exclude_nodes_path(gcfg, config_path)
         exclusions = read_exclusions(table_path, inputs)
+        # The digest of the bytes just read, not of a file that may change during the run.
+        table_sha256 = None if table_path is None else _sha256(table_path)
 
-        for leftover in (tmp, old):  # from an earlier run with the same process id
-            if leftover.exists():
-                shutil.rmtree(leftover)
         tmp.mkdir()
-        try:
-            tests, n_tests = _write_outputs(gcfg, inputs, exclusions, tmp)
-        except BaseException:
-            _log.debug("group run failed; the incomplete outputs stay in %s", tmp, exc_info=True)
-            raise
+        tests, n_tests = _write_outputs(gcfg, inputs, exclusions, tmp)
         if n_tests == 0:
             _log.warning(
-                "no test has a p-value: no hypothesis has five subjects with values; the "
-                "tables report n only."
+                "no test has a p-value: every hypothesis has fewer than five subjects with "
+                "values, or every difference is zero; the tables hold no p-values."
             )
 
         record = {
@@ -435,7 +472,7 @@ def run_group(
                 else {
                     "Path": table_path.as_posix(),
                     "Written": written.as_posix(),
-                    "Sha256": _sha256(table_path),
+                    "Sha256": table_sha256,
                 }
             ),
             "Versions": _versions(),
@@ -448,7 +485,17 @@ def run_group(
         }
         text = json.dumps(record, sort_keys=True, indent=2, allow_nan=False) + "\n"
         (tmp / PROVENANCE_FILE).write_text(text, encoding="utf-8", newline="\n")
-        _swap(tmp, group_dir, old)
+        try:
+            _swap(tmp, group_dir, old)
+        except OSError as exc:
+            _log.error(
+                "cannot replace %s (%s). Close the files in it (and any program or shell "
+                "that uses it) and run again. The new outputs are in %s.",
+                group_dir,
+                exc,
+                tmp,
+            )
+            raise
         (run_dir / PROVENANCE_FILE).write_text(text, encoding="utf-8", newline="\n")
         _log.info(
             "group run finished: %d subjects, %d tests; %s",
@@ -456,6 +503,9 @@ def run_group(
             n_tests,
             group_dir,
         )
+    except BaseException:
+        _log.debug("group run failed", exc_info=True)
+        raise
     finally:
         close_logging()
     return GroupSummary(
