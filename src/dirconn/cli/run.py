@@ -8,14 +8,20 @@ participant run, the report of every subject of the run (``sub-XX.html``) and th
 boilerplate (``logs/CITATION.*``) are written; a report that cannot be written leaves
 ``crash-report-<subject>.txt`` in the run directory and the exit code 1. ``--reports-only``
 rebuilds the reports and ``--boilerplate-only`` the boilerplate from an existing output dataset,
-without reading the BIDS dataset or the configuration. The group level arrives in dirconn 0.3.0.
+without reading the BIDS dataset or the configuration.
+
+``dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE`` runs the group level: the ``[group]``
+section of ``FILE``, `dirconn.workflows.group.run_group` and the group report
+``group.html``. It reads ``OUTPUT_DIR/dirconn`` only; ``BIDS_DIR`` is not read and not
+validated, and the options that only the participant level uses are ignored with a warning.
 
 The module imports with the core dependencies only, so ``--version`` and ``--help`` work
 without the ``app`` extra; the pipeline and report modules are imported once a run needs them.
 
-Exit codes: 0 every task succeeded; 1 at least one task failed or a report could not be written;
-2 invalid arguments, configuration, inputs or output location, a missing ``app`` extra, or a
-file system error before the tasks ran; 3 BIDS validation failed.
+Exit codes: 0 every task succeeded; 1 at least one task failed, a report could not be written,
+or the group level could not replace ``group/``; 2 invalid arguments, configuration, inputs or
+output location, a missing ``app`` extra, or a file system error before the tasks ran;
+3 BIDS validation failed.
 """
 
 from __future__ import annotations
@@ -50,8 +56,6 @@ THREAD_VARIABLES = (
     "MKL_NUM_THREADS",
     "NUMBA_NUM_THREADS",
 )
-
-_LATER = "available in dirconn 0.3.0"
 
 
 def _warn(message: str) -> None:
@@ -317,6 +321,113 @@ def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
     return summary.exit_code if reports_ok else max(summary.exit_code, 1)
 
 
+def _ignored_group_options(args: argparse.Namespace) -> list[str]:
+    """Return the options the group level does not use and that were given (plan R13).
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments of a group-level run.
+
+    Returns
+    -------
+    list of str
+        The option strings, in the order of the parser. An option left at its default is not
+        reported: ``--nprocs 1`` and ``--omp-nthreads 1`` ask for what the group level does
+        anyway.
+    """
+    return [
+        option
+        for option, given in (
+            ("--task-id", args.task_id is not None),
+            ("--run-id", args.run_id is not None),
+            ("--bids-filter-file", args.bids_filter_file is not None),
+            ("--set", bool(args.overrides)),
+            ("--work-dir", args.work_dir is not None),
+            ("--nprocs", args.nprocs != 1),
+            ("--omp-nthreads", args.omp_nthreads != 1),
+            ("--mem-mb", args.mem_mb is not None),
+            ("--resource-monitor", args.resource_monitor),
+        )
+        if given
+    ]
+
+
+def _group(args: argparse.Namespace, argv: Sequence[str]) -> int:
+    """Run the group level and write the group report; requires the ``app`` extra.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        The parsed arguments; ``--config`` is required and only ``--participant-label``,
+        ``--session-id`` and ``--verbose`` are used besides it.
+    argv : sequence of str
+        The arguments as given, recorded in the provenance of the run.
+
+    Returns
+    -------
+    int
+        0 the run wrote ``group/`` and ``group.html``; 1 ``group/`` could not be replaced or
+        the report could not be written; 2 the configuration or the participant output cannot
+        be used.
+    """
+    from dirconn.io.derivatives import derivative_root
+    from dirconn.reports.group import build_group_report
+    from dirconn.workflows.group import run_group
+    from dirconn.workflows.group_config import GroupConfigError, load_group_config
+    from dirconn.workflows.group_inputs import GroupInputError
+
+    if args.config is None:
+        error("the group level needs --config FILE, a configuration with a [group] section")
+        return 2
+    for option in _ignored_group_options(args):
+        _warn(f"{option} is ignored at the group level")
+    try:
+        gcfg, ignored = load_group_config(args.config)
+    except OSError as exc:
+        error(f"cannot read configuration {args.config}: {exc.strerror or exc}")
+        return 2
+    except GroupConfigError as exc:  # the message names the file and [group]
+        error(str(exc))
+        return 2
+    except ValueError as exc:  # includes TOML syntax and pydantic validation errors
+        for message in config_errors(exc):
+            error(f"configuration {args.config}: [group] {message}")
+        return 2
+
+    out_dir = args.out_dir.resolve()
+    try:
+        summary = run_group(
+            gcfg,
+            out_dir=out_dir,
+            config_path=args.config,
+            ignored_sections=ignored,
+            participant_labels=args.participant_label,
+            session_ids=args.session_id,
+            argv=[PROG, *argv],
+            verbosity=args.verbose,
+        )
+    except GroupInputError as exc:
+        error(str(exc))
+        return 2
+    except OSError as exc:
+        # The tables are written; group/ could not be replaced (group.log says what to do).
+        error(f"the group run stopped: {exc}")
+        return 1
+    try:
+        path = build_group_report(derivative_root(out_dir))
+    except Exception:
+        _crash(lambda: summary.run_dir, "crash-report-group.txt", "the group report")
+        return 1
+    print(f"{PROG}: group report {path}", file=sys.stderr)
+    print(
+        f"{PROG}: group done; {summary.n_subjects} subjects, {summary.n_tests} tests; "
+        f"{summary.group_dir}",
+        file=sys.stderr,
+    )
+    return summary.exit_code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the ``dirconn-bids`` command line.
 
@@ -328,11 +439,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit code: 0 every task succeeded; 1 at least one task failed or a report could
-        not be written; 2 invalid arguments, configuration, inputs or output location
-        (``OUTPUT_DIR`` may not be ``BIDS_DIR`` or lie inside it outside
-        ``BIDS_DIR/derivatives``), a missing ``app`` extra, or a file system error before the
-        tasks ran; 3 BIDS validation failed.
+        The exit code: 0 every task succeeded; 1 at least one task failed, a report could
+        not be written, or the group level could not replace ``group/``; 2 invalid arguments,
+        configuration, inputs or output location (``OUTPUT_DIR`` may not be ``BIDS_DIR`` or lie
+        inside it outside ``BIDS_DIR/derivatives``), a missing ``app`` extra, or a file system
+        error before the tasks ran; 3 BIDS validation failed.
         argparse errors exit with 2 through ``SystemExit``.
 
     Notes
@@ -345,8 +456,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     Both read the existing ``OUTPUT_DIR/dirconn`` only: no input discovery, no
     ``bids-validator``, no configuration check (``--config``, ``--set`` and the input filters
     are ignored with a warning), exit code 2 when the dataset does not exist, and failures leave
-    crash files in ``logs/reports-<UTC time>-<pid>/``. Giving both exits with 2.
-    The group level is not available before dirconn 0.3.0.
+    crash files in ``logs/reports-<UTC time>-<pid>/``. Giving both exits with 2, and giving
+    either one with the group level as well.
+
+    The group level needs ``--config FILE`` with a ``[group]`` section and uses, besides it,
+    only ``--participant-label``, ``--session-id`` and ``--verbose``; every other option of a
+    run is ignored with one warning each (plan R13). It reads ``OUTPUT_DIR/dirconn`` only:
+    ``BIDS_DIR`` is neither read nor validated. After `dirconn.workflows.group.run_group` the
+    group report is written (`dirconn.reports.group.build_group_report`); a report failure
+    leaves ``crash-report-group.txt`` in the run directory and gives the exit code 1, and so
+    does a ``group/`` that cannot be replaced (the new tables stay in ``group.tmp-<pid>/``,
+    see ``group.log``). The last stderr line of a run is
+    ``dirconn-bids: group done; <n> subjects, <m> tests; <group directory>``.
 
     ``--omp-nthreads`` is written to `THREAD_VARIABLES` for the worker processes. The thread
     pools of this process are already set up (numpy is imported with dirconn), so with
@@ -360,14 +481,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in THREAD_VARIABLES:
         os.environ[name] = str(args.omp_nthreads)
 
-    if args.analysis_level == "group":
-        error(f"the group level is {_LATER}")
-        return 2
     if args.reports_only and args.boilerplate_only:
         error("--reports-only and --boilerplate-only exclude each other")
         return 2
+    if args.analysis_level == "group" and (args.reports_only or args.boilerplate_only):
+        flag = "--reports-only" if args.reports_only else "--boilerplate-only"
+        error(
+            f"{flag} rebuilds the participant reports and the boilerplate; it cannot be used "
+            "with the group level, which writes group.html on every run"
+        )
+        return 2
     if not require_app():
         return 2
+    if args.analysis_level == "group":
+        return _group(args, argv)
     if args.reports_only or args.boilerplate_only:
         return _reports_mode(args)
     return _participant(args, argv)

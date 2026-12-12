@@ -158,13 +158,6 @@ def test_unknown_participant_exits_two(bids_tiny_copy: Path, tmp_path: Path):
     assert not out.exists()
 
 
-def test_group_level_exits_two_with_message(bids_tiny_copy: Path, tmp_path: Path):
-    proc = _cli(bids_tiny_copy, tmp_path / "out", "group")
-    assert proc.returncode == 2
-    assert "available in dirconn 0.3.0" in proc.stderr
-    assert not (tmp_path / "out").exists()
-
-
 def test_validate_config_subcommand(tmp_path: Path):
     good = _write_config(tmp_path)
     proc = _cli("validate-config", good)
@@ -215,6 +208,68 @@ def test_validate_config_reports_the_group_section(tmp_path: Path):
     assert proc.stdout == ""
     assert "dirconn-bids: error: " in proc.stderr
     assert "MedX" in proc.stderr
+
+
+def _write_group_config(tmp: Path) -> Path:
+    path = tmp / "group.toml"
+    path.write_text(TEST_CONFIG + GROUP_SECTION, encoding="utf-8")
+    return path
+
+
+def test_group_level_needs_a_config(bids_tiny_copy: Path, tmp_path: Path):
+    out = tmp_path / "out"
+    proc = _cli(bids_tiny_copy, out, "group")
+    assert proc.returncode == 2
+    assert "dirconn-bids: error: " in proc.stderr
+    assert "--config" in proc.stderr
+    assert not (out / "dirconn" / "group").exists()
+
+
+def test_group_without_group_section_exits_two(bids_tiny_copy: Path, tmp_path: Path):
+    out = tmp_path / "out"
+    proc = _cli(bids_tiny_copy, out, "group", "--config", _write_config(tmp_path))
+    assert proc.returncode == 2
+    assert "[group]" in proc.stderr
+    assert not (out / "dirconn" / "group").exists()
+
+
+def test_group_on_an_output_without_design_exits_two(bids_tiny_copy: Path, tmp_path: Path):
+    out = tmp_path / "out"
+    assert _participant(bids_tiny_copy, out, _write_config(tmp_path)).returncode == 0
+    proc = _cli(bids_tiny_copy, out, "group", "--config", _write_group_config(tmp_path))
+    assert proc.returncode == 2
+    assert "[design]" in proc.stderr
+    assert not (out / "dirconn" / "group").exists()
+
+
+def test_group_warns_about_ignored_options(bids_tiny_copy: Path, tmp_path: Path):
+    proc = _cli(
+        bids_tiny_copy,
+        tmp_path / "out",
+        "group",
+        "--config",
+        _write_group_config(tmp_path),
+        "--set",
+        "x=y",
+        "--nprocs",
+        "2",
+    )
+    assert proc.returncode == 2  # there is no participant output to read
+    warnings = [line for line in proc.stderr.splitlines() if "dirconn-bids: warning: " in line]
+    assert len(warnings) == 2, proc.stderr
+    assert sum("--set" in line for line in warnings) == 1
+    assert sum("--nprocs" in line for line in warnings) == 1
+    assert all("group" in line for line in warnings)
+
+
+@pytest.mark.parametrize("flag", ["--reports-only", "--boilerplate-only"])
+def test_group_with_reports_only_exits_two(flag: str, bids_tiny_copy: Path, tmp_path: Path):
+    out = tmp_path / "out"
+    proc = _cli(bids_tiny_copy, out, "group", "--config", _write_group_config(tmp_path), flag)
+    assert proc.returncode == 2
+    assert flag in proc.stderr
+    assert "group" in proc.stderr
+    assert not (out / "dirconn" / "group").exists()
 
 
 def test_list_methods_subcommand_lists_fifteen_methods():
