@@ -33,8 +33,10 @@ from dirconn.reports.collect import selected_order
 __all__ = [
     "band_matrix_svg",
     "directed_spectra_svg",
+    "median_matrix_svg",
     "net_direction_svg",
     "order_curve_svg",
+    "paired_svg",
     "psd_svg",
     "pvalue_hist_svg",
     "significant_over_time_svg",
@@ -475,4 +477,119 @@ def significant_over_time_svg(edges: pd.DataFrame) -> str:
         ax.set_ylabel("significant pairs")
         ax.set_title("Significant pairs over time")
         ax.legend()
+        return svg_of(fig)
+
+
+def _number(value: Any) -> float:
+    """Return ``value`` as a float; NaN when it is missing or not a number."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return float("nan")
+    return number
+
+
+def paired_svg(values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str]) -> str:
+    """Draw the two conditions of one hypothesis, one line per subject.
+
+    A subject is drawn only when it has a finite value in both conditions. A subject that was left
+    out of the test (no row, or no finite value) is not drawn.
+
+    Parameters
+    ----------
+    values : pandas.DataFrame
+        Pooled subject values with the columns ``participant_id``, ``condition``, ``hypothesis``
+        and ``value``, as in ``group/desc-<family>_values.tsv``.
+    hypothesis : str
+        The hypothesis key to draw (a region pair or a node pair).
+    conditions : tuple of (str, str)
+        The two conditions of the design, in display order.
+
+    Returns
+    -------
+    str
+        SVG text, or ``""`` when no subject has a finite value in both conditions.
+    """
+    first, second = str(conditions[0]), str(conditions[1])
+    rows = values.loc[values["hypothesis"].astype(str) == str(hypothesis)]
+    pairs: dict[str, dict[str, float]] = {}
+    for subject, condition, value in zip(
+        rows["participant_id"], rows["condition"], rows["value"], strict=False
+    ):
+        number = _number(value)
+        if math.isfinite(number):
+            pairs.setdefault(str(subject), {})[str(condition)] = number
+    drawn = [
+        (subject, by_condition[first], by_condition[second])
+        for subject, by_condition in sorted(pairs.items())
+        if first in by_condition and second in by_condition
+    ]
+    if not drawn:
+        return ""
+    with _figure(figsize=(3.4, 3.4)) as fig:
+        ax = fig.add_subplot()
+        for subject, low, high in drawn:
+            ax.plot([0.0, 1.0], [low, high], marker="o", markersize=4, linewidth=1.0, label=subject)
+        ax.axhline(0.0, color="0.3", linewidth=0.8)
+        ax.set_xticks([0.0, 1.0], labels=[first, second])
+        ax.set_xlim(-0.3, 1.3)
+        ax.set_ylabel("value")
+        ax.set_title(f"{hypothesis} ({len(drawn)} subjects)")
+        return svg_of(fig)
+
+
+def median_matrix_svg(panel: pd.DataFrame, nodes: Sequence[str], alpha: float, title: str) -> str:
+    """Draw the median of a matrix panel as a source (rows) by target (columns) heat map.
+
+    A cell whose adjusted p value is below ``alpha`` carries a ``*``; both the tested cell and its
+    mirror carry it. The diagonal and every cell without a finite median are left empty. The
+    colour map is diverging and symmetric around zero: the panel holds an antisymmetric measure,
+    whose values can be negative (ADR 0005).
+
+    Parameters
+    ----------
+    panel : pandas.DataFrame
+        One matrix panel with the columns ``source``, ``target``, ``median`` and ``p_adj``, as in
+        ``group/desc-<matrix>_<test>_matrix.tsv``.
+    nodes : sequence of str
+        Node names; the order of rows and columns.
+    alpha : float
+        Threshold of the adjusted p values for the stars.
+    title : str
+        Figure title.
+
+    Returns
+    -------
+    str
+        SVG text.
+    """
+    names = [str(n) for n in nodes]
+    index = {name: k for k, name in enumerate(names)}
+    n = len(names)
+    medians = np.full((n, n), np.nan)
+    stars: list[tuple[int, int]] = []
+    for source, target, median, p_adj in zip(
+        panel["source"], panel["target"], panel["median"], panel["p_adj"], strict=False
+    ):
+        i, j = index.get(str(source)), index.get(str(target))
+        if i is None or j is None or i == j:
+            continue
+        medians[i, j] = _number(median)
+        if _number(p_adj) < float(alpha):  # a NaN p value is never below alpha
+            stars.append((i, j))
+    side = max(3.2, 0.6 * n + 2.0)
+    with _figure(figsize=(side, side * 0.85)) as fig:
+        ax = fig.add_subplot()
+        masked = np.ma.masked_invalid(medians)
+        limit = float(np.abs(masked).max()) if masked.count() else 1.0
+        limit = limit if limit > 0 else 1.0
+        mesh = ax.imshow(masked, cmap="RdBu_r", vmin=-limit, vmax=limit, aspect="equal")
+        ax.set_xticks(range(n), labels=names, rotation=45, ha="right")
+        ax.set_yticks(range(n), labels=names)
+        ax.set_xlabel("target")
+        ax.set_ylabel("source")
+        ax.set_title(title)
+        for i, j in stars:
+            ax.text(j, i, "*", ha="center", va="center", color="black", fontsize=14)
+        fig.colorbar(mesh, ax=ax, label="median over subjects")
         return svg_of(fig)
