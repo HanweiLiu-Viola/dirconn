@@ -986,6 +986,33 @@ def test_none_family_keeps_the_values_order():
     assert [entry["Hypothesis"] for entry in prov] == ["M1-R->STN-R", "M1-L->STN-L"]
 
 
+def test_sources_are_the_outer_loop_with_several_targets():
+    # The values list the targets outer; the rows still follow sources x targets with sources
+    # outer (spec B3.5), because the ipsi/contra order comes from the configuration.
+    shifted = [v + 0.05 for v in M1_OFF]
+    values = _pooled(
+        {
+            "MedOff": {
+                "M1->STN": M1_OFF,
+                "SMA->STN": SMA_OFF,
+                "M1->PFC": shifted,
+                "SMA->PFC": [-v for v in SMA_OFF],
+            }
+        }
+    )
+    stats, prov = family_stats({"ssgc": values}, _regions_family(targets=["STN", "PFC"]))
+
+    order = ["M1->STN", "M1->PFC", "SMA->STN", "SMA->PFC"]
+    assert list(stats["hypothesis"]) == order
+    assert list(stats["source_region"]) == ["M1", "M1", "SMA", "SMA"]
+    assert list(stats["target_region"]) == ["STN", "PFC", "STN", "PFC"]
+    assert list(stats["index"]) == [1, 2, 3, 4]
+    assert [entry["Hypothesis"] for entry in prov] == order
+    assert list(stats["median"]) == [
+        _hand_test(x)["median"] for x in (M1_OFF, shifted, SMA_OFF, [-v for v in SMA_OFF])
+    ]
+
+
 def test_family_stats_needs_every_measure():
     values = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": SMA_OFF}})
     with pytest.raises(ValueError, match="ssgctr"):
@@ -1000,10 +1027,15 @@ def _lr(node: str) -> str:
 
 
 def _matrix_spec(rng: np.random.Generator, nodes: Sequence[str]) -> SubjectSpec:
-    """Random antisymmetric ``ssgctr`` band values of both conditions."""
+    """Random antisymmetric ``ssgctr`` band values of both conditions.
+
+    The edge M1-L -> STN-R has an effect (+4 in MedOff, +8 in MedOn), so every panel has small
+    p-values: a correction check can then tell a family of 28 cells from one of 56.
+    """
     values = {}
-    for condition in CONDITIONS:
+    for condition, effect in zip(CONDITIONS, (4.0, 8.0), strict=True):
         r = rng.normal(size=(len(nodes), len(nodes)))
+        r[nodes.index("M1-L"), nodes.index("STN-R")] += effect
         values[(condition, "ssgctr")] = {"beta": r - r.T}
     return SubjectSpec(
         values=values,
@@ -1028,7 +1060,7 @@ def _matrix(**fields: object):
 
 
 @pytest.fixture(scope="module")
-def matrix_output(tmp_path_factory):
+def matrix_inputs(tmp_path_factory):
     """Ten subjects with the 8 nodes of ORDER; sub-05 has no STN-L; sub-03 excludes SMA-L."""
     rng = np.random.default_rng(20261211)
     specs = {}
@@ -1040,6 +1072,13 @@ def matrix_output(tmp_path_factory):
     inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
     path = _write(tmp / "exclusions.tsv", "participant_id\tnode\treason\nsub-03\tSMA-L\tlow\n")
     exclusions = read_exclusions(path, inputs)
+    return specs, inputs, exclusions
+
+
+@pytest.fixture(scope="module")
+def matrix_output(matrix_inputs):
+    """The ``fdr_bh`` panels of `matrix_inputs`."""
+    specs, inputs, exclusions = matrix_inputs
     panels, prov, nodes = matrix_panels(inputs, _matrix(), exclusions)
     return specs, panels, prov, nodes
 
@@ -1227,3 +1266,124 @@ def test_matrix_provenance_lists_skipped_and_problem_subjects(tmp_path):
     assert set(_grid(panels["MedOnMinusMedOff"], "n")[off]) == {1.0}
     # n < 5: no p-value anywhere, so the family is empty.
     assert panels["zeroMedOff"]["p_adj"].isna().all()
+
+
+@pytest.mark.parametrize("correction", ["bonferroni", "holm"])
+def test_matrix_family_is_the_upper_cells_only(matrix_inputs, correction):
+    # BH gives the same numbers for 28 cells and for 56 (each p twice); Bonferroni and Holm do
+    # not, so they pin the family size N(N-1)/2 and the use of matrix.correction.
+    _, inputs, exclusions = matrix_inputs
+    panels, _, _ = matrix_panels(inputs, _matrix(correction=correction), exclusions)
+    iu = np.triu_indices(8, 1)
+    for label, panel in panels.items():
+        p = _grid(panel, "p")[iu]
+        p_adj = _grid(panel, "p_adj")
+        assert np.isfinite(p).sum() == 28
+        expected = np.minimum(1.0, 28 * p) if correction == "bonferroni" else holm(p)
+        assert np.array_equal(p_adj[iu], expected), label
+        assert np.array_equal(p_adj.T[iu], expected), label
+        # The check can see a family of 56: some adjusted value is below 1.
+        assert (28 * p < 1).any(), label
+
+
+def test_output_dtypes():
+    values = _pooled({"MedOff": {"M1->STN": M1_OFF, "SMA->STN": [0.4, NAN, 1.1, NAN, 0.6, 1.5]}})
+    stats, _ = family_stats({"ssgc": values}, _regions_family())
+    assert stats["n"].dtype == np.int64
+    assert stats["n_zero"].dtype == "Int64"
+    assert stats["n_ties"].dtype == "Int64"
+    assert stats["index"].dtype == np.int64
+    assert stats["family_size"].dtype == np.int64
+
+
+# Three nodes, seven subjects (the cell values are written as [i, j], mirrored to [j, i]):
+# - [A-L, B-L] is 0.5 in both conditions: tied in each zero panel, all 0 in the difference (R8);
+# - [B-L, C-R] in MedOn has two zeros and three tied absolute values (|1|, |1|, |-1|);
+# - [A-L, C-R] rises by 0.1 * k from MedOff to MedOn: all differences positive.
+SMALL_NODES = ("A-L", "B-L", "C-R")
+ZERO_TIES_ON = [0.0, 0.0, 1.0, 1.0, -1.0, 2.0, 3.0]
+
+
+def _small_spec(k: int) -> SubjectSpec:
+    off = np.zeros((3, 3))
+    off[0, 1] = 0.5
+    off[0, 2] = 0.37 + 0.21 * k
+    off[1, 2] = 0.3 + 0.11 * k
+    on = off.copy()
+    on[0, 2] = off[0, 2] + 0.1 * k
+    on[1, 2] = ZERO_TIES_ON[k - 1]
+    values = {
+        ("MedOff", "ssgctr"): {"beta": off - off.T},
+        ("MedOn", "ssgctr"): {"beta": on - on.T},
+    }
+    return SubjectSpec(
+        values=values,
+        nodes=SMALL_NODES,
+        regions=("A", "B", "C"),
+        hemispheres=("lh", "lh", "rh"),
+    )
+
+
+def _cell(panel: pd.DataFrame, i: int, j: int) -> pd.Series:
+    return panel.loc[(panel["i"] == i) & (panel["j"] == j)].iloc[0]
+
+
+def test_matrix_zeros_ties_and_an_all_zero_cell(tmp_path):
+    subjects = {f"{k:02d}": _small_spec(k) for k in range(1, 8)}
+    root = make_group_output(tmp_path / "out", subjects=subjects)
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    matrix = _matrix(nodes="all", tests=["zero:MedOn", "MedOn-MedOff"], correction="holm")
+    panels, _, nodes = matrix_panels(inputs, matrix, read_exclusions(None, inputs))
+    assert nodes == list(SMALL_NODES)
+
+    for panel in panels.values():
+        assert panel["n"].dtype == np.int64
+        assert panel["n_zero"].dtype == "Int64"
+        assert panel["n_ties"].dtype == "Int64"
+
+    zero = panels["zeroMedOn"]
+    for i, j in ((1, 2), (2, 1)):
+        cell = _cell(zero, i, j)
+        assert (cell["n"], cell["n_zero"], cell["n_ties"]) == (7, 2, 3), (i, j)
+        assert cell["method"] == "asymptotic"
+        assert np.isfinite(cell["p"])
+    for i, j in ((0, 1), (1, 0)):
+        cell = _cell(zero, i, j)
+        assert (cell["n"], cell["n_zero"], cell["n_ties"]) == (7, 0, 7), (i, j)
+        assert cell["method"] == "asymptotic"
+
+    diff = panels["MedOnMinusMedOff"]
+    for i, j in ((0, 1), (1, 0)):
+        cell = _cell(diff, i, j)
+        assert (cell["n"], cell["n_zero"], cell["n_ties"]) == (7, 7, 0), (i, j)
+        assert pd.isna(cell["method"])
+        assert np.isnan(cell["p"]) and np.isnan(cell["p_adj"]) and np.isnan(cell["rbc"])
+        assert cell["median"] == 0.0 and cell["q1"] == 0.0 and cell["q3"] == 0.0
+    # The all-zero cell is outside the family: Holm over the two other cells only.
+    p = np.array([_cell(diff, 0, 2)["p"], _cell(diff, 1, 2)["p"]])
+    expected = holm(p)
+    assert _cell(diff, 0, 2)["p_adj"] == expected[0] == _cell(diff, 2, 0)["p_adj"]
+    assert _cell(diff, 1, 2)["p_adj"] == expected[1] == _cell(diff, 2, 1)["p_adj"]
+    assert _cell(diff, 0, 2)["p"] == 2 / 2**7  # seven positive differences, exact
+
+
+def test_matrix_problem_reason_is_condition_a_first(tmp_path):
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    sidecar = result_files(root, "02", "MedOn", "ssgctr").json
+    meta = json.loads(sidecar.read_text(encoding="utf-8"))
+    meta["Design"]["Sha256"] = "0" * 64
+    sidecar.write_text(json.dumps(meta), encoding="utf-8")
+    result_files(root, "02", "MedOff", "ssgctr").edges.unlink()
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    assert inputs.subjects[1].problems == {
+        ("MedOn", "ssgctr"): "stale_result",
+        ("MedOff", "ssgctr"): "missing_result",
+    }
+
+    matrix = _matrix(nodes="all", tests=["MedOn-MedOff", "MedOff-MedOn"])
+    _, prov, _ = matrix_panels(inputs, matrix, read_exclusions(None, inputs))
+    assert [entry["Test"] for entry in prov] == ["MedOn-MedOff", "MedOff-MedOn"]
+    assert [entry["Excluded"] for entry in prov] == [
+        {"sub-02": "stale_result"},
+        {"sub-02": "missing_result"},
+    ]
