@@ -18,10 +18,9 @@ validated, and the options that only the participant level uses are ignored with
 The module imports with the core dependencies only, so ``--version`` and ``--help`` work
 without the ``app`` extra; the pipeline and report modules are imported once a run needs them.
 
-Exit codes: 0 every task succeeded; 1 at least one task failed, a report could not be written,
-or the group level could not replace ``group/``; 2 invalid arguments, configuration, inputs or
-output location, a missing ``app`` extra, or a file system error before the tasks ran;
-3 BIDS validation failed.
+Exit codes: 0 every task succeeded; 1 at least one task failed or a report could not be written;
+2 invalid arguments, configuration, inputs or output location, a missing ``app`` extra, or a
+file system error of the run's own files; 3 BIDS validation failed.
 """
 
 from __future__ import annotations
@@ -321,21 +320,33 @@ def _participant(args: argparse.Namespace, argv: Sequence[str]) -> int:
     return summary.exit_code if reports_ok else max(summary.exit_code, 1)
 
 
-def _ignored_group_options(args: argparse.Namespace) -> list[str]:
+#: Marker of an argument that was not given; see `_ignored_group_options`.
+_UNSET = object()
+
+
+def _ignored_group_options(args: argparse.Namespace, argv: Sequence[str]) -> list[str]:
     """Return the options the group level does not use and that were given (plan R13).
+
+    ``--nprocs`` and ``--omp-nthreads`` have a default value, so the namespace cannot tell a
+    given ``--nprocs 1`` from no ``--nprocs`` at all. ``argv`` is therefore parsed a second
+    time into a namespace that already holds `_UNSET` for those two: argparse fills a default
+    only for an attribute that is absent, so what stays is what was given. The second parse
+    cannot fail, because ``argv`` was parsed once already.
 
     Parameters
     ----------
     args : argparse.Namespace
         The parsed arguments of a group-level run.
+    argv : sequence of str
+        The same arguments as given on the command line.
 
     Returns
     -------
     list of str
-        The option strings, in the order of the parser. An option left at its default is not
-        reported: ``--nprocs 1`` and ``--omp-nthreads 1`` ask for what the group level does
-        anyway.
+        The option strings, in the order of the parser, each at most once.
     """
+    probe = argparse.Namespace(nprocs=_UNSET, omp_nthreads=_UNSET)
+    build_parser().parse_args(list(argv), namespace=probe)
     return [
         option
         for option, given in (
@@ -344,10 +355,11 @@ def _ignored_group_options(args: argparse.Namespace) -> list[str]:
             ("--bids-filter-file", args.bids_filter_file is not None),
             ("--set", bool(args.overrides)),
             ("--work-dir", args.work_dir is not None),
-            ("--nprocs", args.nprocs != 1),
-            ("--omp-nthreads", args.omp_nthreads != 1),
+            ("--nprocs", probe.nprocs is not _UNSET),
+            ("--omp-nthreads", probe.omp_nthreads is not _UNSET),
             ("--mem-mb", args.mem_mb is not None),
             ("--resource-monitor", args.resource_monitor),
+            ("--skip-bids-validation", args.skip_bids_validation),
         )
         if given
     ]
@@ -367,9 +379,9 @@ def _group(args: argparse.Namespace, argv: Sequence[str]) -> int:
     Returns
     -------
     int
-        0 the run wrote ``group/`` and ``group.html``; 1 ``group/`` could not be replaced or
-        the report could not be written; 2 the configuration or the participant output cannot
-        be used.
+        0 the run wrote ``group/`` and ``group.html``; 1 the report could not be written;
+        2 the configuration or the participant output cannot be used, or the run hit a file
+        system error of its own files (Ruling 20), in which case ``group/`` is unchanged.
     """
     from dirconn.io.derivatives import derivative_root
     from dirconn.reports.group import build_group_report
@@ -377,11 +389,11 @@ def _group(args: argparse.Namespace, argv: Sequence[str]) -> int:
     from dirconn.workflows.group_config import GroupConfigError, load_group_config
     from dirconn.workflows.group_inputs import GroupInputError
 
+    for option in _ignored_group_options(args, argv):
+        _warn(f"{option} is ignored at the group level")
     if args.config is None:
         error("the group level needs --config FILE, a configuration with a [group] section")
         return 2
-    for option in _ignored_group_options(args):
-        _warn(f"{option} is ignored at the group level")
     try:
         gcfg, ignored = load_group_config(args.config)
     except OSError as exc:
@@ -411,9 +423,11 @@ def _group(args: argparse.Namespace, argv: Sequence[str]) -> int:
         error(str(exc))
         return 2
     except OSError as exc:
-        # The tables are written; group/ could not be replaced (group.log says what to do).
+        # A file system error of the run's own files, as in `_participant`: ``group/`` holds no
+        # new result. After a blocked swap the new tables wait in ``group.tmp-<pid>/`` and
+        # ``group.log`` says what to do (Ruling 20).
         error(f"the group run stopped: {exc}")
-        return 1
+        return 2
     try:
         path = build_group_report(derivative_root(out_dir))
     except Exception:
@@ -439,11 +453,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns
     -------
     int
-        The exit code: 0 every task succeeded; 1 at least one task failed, a report could
-        not be written, or the group level could not replace ``group/``; 2 invalid arguments,
-        configuration, inputs or output location (``OUTPUT_DIR`` may not be ``BIDS_DIR`` or lie
-        inside it outside ``BIDS_DIR/derivatives``), a missing ``app`` extra, or a file system
-        error before the tasks ran; 3 BIDS validation failed.
+        The exit code: 0 every task succeeded; 1 at least one task failed or a report could
+        not be written; 2 invalid arguments, configuration or inputs, an output location the
+        participant level refuses (``OUTPUT_DIR`` may not be ``BIDS_DIR`` or lie inside it
+        outside ``BIDS_DIR/derivatives``; the group level does not check it, it only reads an
+        output that a participant run made), a missing ``app`` extra, or a file system error of
+        the run's own files; 3 BIDS validation failed.
         argparse errors exit with 2 through ``SystemExit``.
 
     Notes
@@ -461,25 +476,29 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     The group level needs ``--config FILE`` with a ``[group]`` section and uses, besides it,
     only ``--participant-label``, ``--session-id`` and ``--verbose``; every other option of a
-    run is ignored with one warning each (plan R13). It reads ``OUTPUT_DIR/dirconn`` only:
-    ``BIDS_DIR`` is neither read nor validated. After `dirconn.workflows.group.run_group` the
-    group report is written (`dirconn.reports.group.build_group_report`); a report failure
-    leaves ``crash-report-group.txt`` in the run directory and gives the exit code 1, and so
-    does a ``group/`` that cannot be replaced (the new tables stay in ``group.tmp-<pid>/``,
-    see ``group.log``). The last stderr line of a run is
+    run is ignored with one warning each, given value or not (plan R13). It reads
+    ``OUTPUT_DIR/dirconn`` only: ``BIDS_DIR`` is neither read nor validated, the output
+    location is not checked and `THREAD_VARIABLES` is not written. After
+    `dirconn.workflows.group.run_group` the group report is written
+    (`dirconn.reports.group.build_group_report`); a report failure leaves
+    ``crash-report-group.txt`` in the run directory and gives the exit code 1, while a file
+    system error of the run itself gives 2 and leaves ``group/`` unchanged (after a blocked
+    replacement the new tables wait in ``group.tmp-<pid>/``, see ``group.log``). The last
+    stderr line of a finished run is
     ``dirconn-bids: group done; <n> subjects, <m> tests; <group directory>``.
 
-    ``--omp-nthreads`` is written to `THREAD_VARIABLES` for the worker processes. The thread
-    pools of this process are already set up (numpy is imported with dirconn), so with
-    ``--nprocs 1`` it applies only to libraries that read the variables later.
+    At the participant level ``--omp-nthreads`` is written to `THREAD_VARIABLES` for the worker
+    processes. The thread pools of this process are already set up (numpy is imported with
+    dirconn), so with ``--nprocs 1`` it applies only to libraries that read the variables later.
     """
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in SUBCOMMANDS:
         return _subcommand(argv)
     args = build_parser().parse_args(argv)
 
-    for name in THREAD_VARIABLES:
-        os.environ[name] = str(args.omp_nthreads)
+    if args.analysis_level != "group":  # the group level starts no workers (plan R13)
+        for name in THREAD_VARIABLES:
+            os.environ[name] = str(args.omp_nthreads)
 
     if args.reports_only and args.boilerplate_only:
         error("--reports-only and --boilerplate-only exclude each other")

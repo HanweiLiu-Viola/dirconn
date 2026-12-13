@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from dirconn.methods.registry import REGISTRY
 from dirconn.reports import assemble
 from dirconn.workflows import participant
 from dirconn.workflows.config import config_hash, load_config
+from dirconn.workflows.group import GroupSummary
 from dirconn.workflows.group_config import group_config_hash, load_group_config
 from dirconn.workflows.log import close_logging
 
@@ -600,6 +602,223 @@ def test_help_says_the_filter_file_is_intersected(capsys: pytest.CaptureFixture[
         cli_run.main(["--help"])
     assert exc.value.code == 0
     assert "intersected with the other filters" in " ".join(capsys.readouterr().out.split())
+
+
+# In-process tests of the group level: run_group and the group report are replaced, so these
+# pin what the command line does with their results (exit codes, crash file, stderr lines).
+
+N_SUBJECTS = 6
+N_TESTS = 14
+
+
+def _fake_run_group(
+    monkeypatch: pytest.MonkeyPatch,
+    run_dir: Path,
+    group_dir: Path,
+    *,
+    error: Exception | None = None,
+) -> list[dict[str, object]]:
+    """Replace ``run_group`` by a stub that records its keywords; return the calls."""
+    calls: list[dict[str, object]] = []
+
+    def fake(gcfg: object, **kwargs: object) -> GroupSummary:
+        calls.append(kwargs)
+        if error is not None:
+            raise error
+        run_dir.mkdir(parents=True, exist_ok=True)
+        return GroupSummary(
+            exit_code=0,
+            run_dir=run_dir,
+            group_dir=group_dir,
+            n_subjects=N_SUBJECTS,
+            n_tests=N_TESTS,
+        )
+
+    monkeypatch.setattr("dirconn.workflows.group.run_group", fake)
+    return calls
+
+
+def _fake_group_report(
+    monkeypatch: pytest.MonkeyPatch, *, error: Exception | None = None
+) -> list[Path]:
+    """Replace the ``dirconn.reports.group`` module; return the roots it is called with."""
+    roots: list[Path] = []
+
+    def build_group_report(root: Path) -> Path:
+        roots.append(root)
+        if error is not None:
+            raise error
+        return root / "group.html"
+
+    module = types.ModuleType("dirconn.reports.group")
+    module.build_group_report = build_group_report  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "dirconn.reports.group", module)
+    return roots
+
+
+def _group_main(tmp_path: Path, *extra: str | Path) -> tuple[int, Path]:
+    """Run ``main`` on the group level with a valid ``[group]`` configuration."""
+    out = tmp_path / "out"
+    args = [tmp_path / "bids", out, "group", "--config", _write_group_config(tmp_path), *extra]
+    return cli_run.main([str(a) for a in args]), out.resolve()
+
+
+def test_group_prints_the_report_path_and_then_the_done_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = (tmp_path / "out").resolve() / "dirconn"
+    run_dir = root / "logs" / "group-run-20261213T101112Z-99"
+    calls = _fake_run_group(monkeypatch, run_dir, root / "group")
+    roots = _fake_group_report(monkeypatch)
+    code, out = _group_main(tmp_path)
+    assert code == 0
+    assert roots == [root]
+    assert calls[0]["out_dir"] == out
+    # spec B3.1: the other sections of the file are handed on, to be logged
+    assert calls[0]["ignored_sections"] == ["estimation", "prepare", "statistics"]
+    lines = capsys.readouterr().err.strip().splitlines()
+    assert lines[-2] == f"dirconn-bids: group report {root / 'group.html'}"
+    assert lines[-1] == (
+        f"dirconn-bids: group done; {N_SUBJECTS} subjects, {N_TESTS} tests; {root / 'group'}"
+    )
+
+
+def test_group_report_failure_writes_the_crash_file_into_the_run_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = (tmp_path / "out").resolve() / "dirconn"
+    run_dir = root / "logs" / "group-run-20261213T101112Z-99"
+    _fake_run_group(monkeypatch, run_dir, root / "group")
+    _fake_group_report(monkeypatch, error=RuntimeError("the template is broken"))
+    code, _ = _group_main(tmp_path)
+    assert code == 1
+    crash = run_dir / "crash-report-group.txt"
+    text = crash.read_text(encoding="utf-8")
+    assert text.startswith("Traceback")
+    assert "RuntimeError: the template is broken" in text
+    err = capsys.readouterr().err
+    assert err.strip().splitlines()[-1] == (
+        "dirconn-bids: error: the group report failed (RuntimeError: the template is broken); "
+        f"traceback in {crash}"
+    )
+    assert "group done" not in err
+    assert "Traceback" not in err
+
+
+def test_group_file_system_error_exits_two_without_a_crash_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = (tmp_path / "out").resolve() / "dirconn"
+    run_dir = root / "logs" / "group-run-20261213T101112Z-99"
+    _fake_run_group(
+        monkeypatch, run_dir, root / "group", error=OSError("cannot replace the group directory")
+    )
+    roots = _fake_group_report(monkeypatch, error=AssertionError("the report must not run"))
+    code, out = _group_main(tmp_path)
+    assert code == 2  # Ruling 20: group/ holds no usable result, as for the participant level
+    assert roots == []
+    err = capsys.readouterr().err
+    assert err.strip().splitlines()[-1] == (
+        "dirconn-bids: error: the group run stopped: cannot replace the group directory"
+    )
+    assert "Traceback" not in err
+    assert not list(out.rglob("crash-report-*.txt"))
+
+
+def test_group_with_an_unreadable_config_exits_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    directory = tmp_path / "a-directory.toml"
+    directory.mkdir()
+    code = cli_run.main(
+        [str(tmp_path / "bids"), str(tmp_path / "out"), "group", "--config", str(directory)]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"dirconn-bids: error: cannot read configuration {directory}: ")
+    assert "Traceback" not in err
+
+
+def test_group_with_an_invalid_group_section_exits_two(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    path = tmp_path / "bad.toml"
+    path.write_text(
+        TEST_CONFIG + GROUP_SECTION.replace("MedOn-MedOff", "MedX-MedOff"), encoding="utf-8"
+    )
+    code = cli_run.main(
+        [str(tmp_path / "bids"), str(tmp_path / "out"), "group", "--config", str(path)]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "dirconn-bids: error: " in err
+    assert "MedX" in err
+    assert "Traceback" not in err
+
+
+def test_group_does_not_read_or_validate_the_bids_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """R13: BIDS_DIR is not checked and bids-validator does not run, even without --skip."""
+    monkeypatch.setattr(shutil, "which", lambda name: pytest.fail(f"looked for {name}"))
+    root = (tmp_path / "out").resolve() / "dirconn"
+    _fake_run_group(monkeypatch, root / "logs" / "group-run-x", root / "group")
+    _fake_group_report(monkeypatch)
+    out = tmp_path / "out"
+    code = cli_run.main(
+        [
+            str(tmp_path / "no-such-bids"),
+            str(out),
+            "group",
+            "--config",
+            str(_write_group_config(tmp_path)),
+        ]
+    )
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "bids-validator" not in err
+    assert "does not exist" not in err
+
+
+def test_group_warns_for_every_ignored_option_even_at_its_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """Ruling 24: an option given with its default value warns too, and warnings come first."""
+    for name in cli_run.THREAD_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+    code = cli_run.main(
+        [
+            str(tmp_path / "bids"),
+            str(tmp_path / "out"),
+            "group",
+            "--nprocs",
+            "1",
+            "--omp-nthreads=1",
+            "--skip-bids-validation",
+        ]
+    )
+    assert code == 2  # no --config
+    err = capsys.readouterr().err
+    warnings = [line for line in err.splitlines() if "dirconn-bids: warning: " in line]
+    assert len(warnings) == 3, err
+    for option in ("--nprocs", "--omp-nthreads", "--skip-bids-validation"):
+        assert sum(option in line for line in warnings) == 1, option
+    # the warnings precede the error about the missing --config
+    assert err.strip().splitlines()[-1] == (
+        "dirconn-bids: error: the group level needs --config FILE, a configuration with a "
+        "[group] section"
+    )
+    # the thread variables of --omp-nthreads are not set for a group run
+    for name in cli_run.THREAD_VARIABLES:
+        assert name not in os.environ, name
+
+
+def test_group_without_options_warns_about_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    code = cli_run.main([str(tmp_path / "bids"), str(tmp_path / "out"), "group"])
+    assert code == 2
+    assert "warning" not in capsys.readouterr().err
 
 
 # Reports after a run, and --reports-only / --boilerplate-only.
