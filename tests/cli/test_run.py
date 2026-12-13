@@ -670,12 +670,33 @@ def test_group_prints_the_report_path_and_then_the_done_line(
     run_dir = root / "logs" / "group-run-20261213T101112Z-99"
     calls = _fake_run_group(monkeypatch, run_dir, root / "group")
     roots = _fake_group_report(monkeypatch)
-    code, out = _group_main(tmp_path)
+    config = _write_group_config(tmp_path)
+    code, out = _group_main(tmp_path, "--participant-label", "01", "--session-id", "1", "--verbose")
     assert code == 0
     assert roots == [root]
-    assert calls[0]["out_dir"] == out
-    # spec B3.1: the other sections of the file are handed on, to be logged
-    assert calls[0]["ignored_sections"] == ["estimation", "prepare", "statistics"]
+    # every keyword, so a swapped filter or a dropped argv cannot pass; ``argv`` becomes
+    # ``Argv`` in group/provenance.json, and spec B3.1 hands on the other sections to be logged
+    assert calls[0] == {
+        "out_dir": out,
+        "config_path": config,
+        "ignored_sections": ["estimation", "prepare", "statistics"],
+        "participant_labels": ["01"],
+        "session_ids": ["1"],
+        "argv": [
+            "dirconn-bids",
+            str(tmp_path / "bids"),
+            str(tmp_path / "out"),
+            "group",
+            "--config",
+            str(config),
+            "--participant-label",
+            "01",
+            "--session-id",
+            "1",
+            "--verbose",
+        ],
+        "verbosity": 1,
+    }
     lines = capsys.readouterr().err.strip().splitlines()
     assert lines[-2] == f"dirconn-bids: group report {root / 'group.html'}"
     assert lines[-1] == (

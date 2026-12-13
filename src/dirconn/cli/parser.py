@@ -57,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
             "with a warning, and --reports-only or --boilerplate-only with it exits 2. "
             "Exit codes: 0 every task succeeded; 1 at least one task failed or a report could "
             "not be written (the other outputs are kept); 2 invalid arguments, configuration, "
-            "inputs or output location, or a file system error of the run's own files (no new "
-            "result: at the group level group/ is unchanged, see group.log); "
+            "inputs or output location, or a file system error of the run's own files (at the "
+            "group level group/ is then unchanged, see group.log); "
             "3 BIDS validation failed."
         ),
     )
