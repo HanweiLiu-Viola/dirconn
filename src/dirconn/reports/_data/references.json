@@ -165,6 +165,18 @@
     "pages": "203-210",
     "doi": "10.1007/bf00198091"
   },
+  "Kerby_2014": {
+    "type": "article",
+    "authors": [
+      "Kerby, Dave S."
+    ],
+    "title": "The Simple Difference Formula: An Approach to Teaching Nonparametric Correlation",
+    "journal": "Comprehensive Psychology",
+    "year": 2014,
+    "volume": "3",
+    "pages": "11.IT.3.1",
+    "doi": "10.2466/11.it.3.1"
+  },
   "Kraskov_2004": {
     "type": "article",
     "authors": [
@@ -314,6 +326,19 @@
     "issue": "1-4",
     "pages": "77-94",
     "doi": "10.1016/0167-2789(92)90102-s"
+  },
+  "Wilcoxon_1945": {
+    "type": "article",
+    "authors": [
+      "Wilcoxon, Frank"
+    ],
+    "title": "Individual Comparisons by Ranking Methods",
+    "journal": "Biometrics Bulletin",
+    "year": 1945,
+    "volume": "1",
+    "issue": "6",
+    "pages": "80",
+    "doi": "10.2307/3001968"
   },
   "Wilke_2008": {
     "type": "article",

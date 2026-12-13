@@ -8,6 +8,54 @@ All notable changes to dirconn are listed here. The format follows
 
 ### Added
 
+- The group level: `dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE` tests the participant
+  results of a paired design across subjects. It reads `OUTPUT_DIR/dirconn` only (`BIDS_DIR` is
+  neither read nor validated), takes one plan per subject from the design records, uses a result
+  only when its `Design.Sha256` still matches the record, pools the node pairs of a region pair
+  over hemispheres, tests each hypothesis with the Wilcoxon signed-rank test and corrects within
+  each family. It writes the tables of `OUTPUT_DIR/dirconn/group`
+  (`desc-<measure>_subjects.tsv`, `desc-<family>_values.tsv`, `desc-<family>_stats.tsv`,
+  `desc-<matrix>_<test>_matrix.tsv`, `provenance.json`), the page `group.html` and the run
+  directory `logs/group-run-<UTC time>-<pid>/`. `group/` is replaced whole on every run, so it
+  always holds the output of one configuration; two group runs on one output directory at the same
+  time are not supported. Besides `--config` only `--participant-label`, `--session-id` and `-v`
+  are used; every other option warns that it is ignored, and `--reports-only` or
+  `--boilerplate-only` with it exits 2. Exit code 2 covers every configuration or data problem and
+  a file system error of the run's own files, 1 a report that could not be written. Documentation:
+  section "The group level" of "Command line", section "Group results" of "Outputs", and decision
+  record 0009.
+- The `[group]` section of the configuration, with the `[[group.family]]` (region-to-region
+  hypotheses, one hemisphere side each) and `[[group.matrix]]` (node-by-node panels) blocks:
+  `conditions`, `exclude_nodes`, `condition_order_randomised` and `alpha`. The participant level
+  drops the section before it validates the file, so one file serves both levels and neither the
+  configuration hash nor the analysis hash changes. The measure grammar is `<desc>`,
+  `<desc>:reverse` and `net(<desc>)`, a test is `zero:<c>` or `<a>-<b>`, and every name and label
+  is a BIDS label, so the output file names are valid derivative names. A node of `exclude_nodes`
+  or of a matrix that no result has, a measure that no subject has, and a participant output
+  written with `output.long_table = false` stop the run with exit code 2.
+- The group report `group.html`: one self-contained page (inline CSS and SVG, no script, no
+  external resource except DOI links) with seven sections (summary, completeness, family results,
+  paired values, matrices, methods, limitations), written by
+  `dirconn.reports.group.build_group_report`. It is built from the files of `group/` and computes
+  no statistic; `alpha` drives the stars and the counts only. It needs the `logs/group-run-*`
+  directory of the run that wrote `group/` and refuses a configuration that belongs to another run
+  (`dirconn.reports.group.GroupReportError`). Its figures are the new
+  `dirconn.reports.figures.paired_svg` (the two conditions of one hypothesis, one line per
+  subject, with `paired_points`) and `median_matrix_svg` (the median of a matrix panel as a
+  source-by-target heat map, with a star on every cell below `alpha`).
+- `dirconn.stats.signed_rank`: `signed_rank_test` (the Wilcoxon signed-rank test with pinned
+  parameters, the rank-biserial correlation and the descriptive statistics; `exact` without zeros,
+  ties and more than 50 values, else `asymptotic`; fewer than five values gives a count only)
+  returning a `SignedRankResult`, and `adjust` (Benjamini-Hochberg, Holm, Bonferroni or none over
+  one family).
+- `dirconn.workflows.measures`, `group_config`, `group_inputs`, `group_stats` and `group`: the
+  measure grammar, the `[group]` model (`load_group_config`, `group_config_hash`,
+  `exclude_nodes_path`), the input collection (`collect_group_inputs`), the statistics
+  (`subject_table`, `region_values`, `test_vector`, `family_stats`, `matrix_panels`,
+  `read_exclusions`) and `run_group`.
+- A synthetic paired-design BIDS dataset, `tests/fixtures/bids_design`, written by
+  `tools/make_bids_fixture.py --design`, and an end-to-end test of the group level against a
+  golden file; `tools/make_golden.py --level group` writes that golden file.
 - Graph analysis, `dirconn.graph` (`pip install dirconn[graph]`): a `Graph` from a `Connectivity`
   result (`Graph.from_connectivity`, explicit conversion rules) or from a matrix file
   (`dirconn.io.connectome.read_connectome`, for example the CSV of MRtrix3 `tck2connectome`);
@@ -132,6 +180,20 @@ All notable changes to dirconn are listed here. The format follows
   single-trial record uses the mean and standard deviation of all its valid samples per channel in
   the form `x[:, valid].mean(axis=1)`; the history entry says `"scope": "recording"`. Estimates do not
   change: no method reads invalid samples.
+- The participant level ignores a top-level `[group]` table instead of refusing it as an unknown
+  section; `dirconn-bids validate-config FILE` checks such a table for the group level and prints a
+  second line `OK group <group configuration hash>`.
+- The lower bound of SciPy is now `scipy>=1.15` (it was `scipy>=1.10`): the group level calls
+  `scipy.stats.wilcoxon(method="asymptotic")`, which exists only from SciPy 1.15. The supported
+  Python versions do not change.
+
+### Fixed
+
+- `dirconn.io.derivatives.read_edges` reads the `source`, `target` and `band` columns as text, so a
+  node named `NA`, `None` or `1` keeps its name. Before, pandas inferred the column type: such a
+  label came back as a missing value or as a number. Only `n/a` is read as a missing value now, in
+  every column, which is what dirconn writes: a foreign table with an empty or `NaN` cell in
+  `value`, `p`, `p_adj` or `time` gives a column of text there instead of floats.
 
 ## [0.2.1] - 2026-12-07
 

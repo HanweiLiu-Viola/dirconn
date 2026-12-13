@@ -51,9 +51,14 @@ def build_parser() -> argparse.ArgumentParser:
             f"{PROG} validate-config FILE, {PROG} list-methods."
         ),
         epilog=(
-            "Exit codes: 0 every task succeeded; 1 at least one task failed (the other "
-            "outputs are kept); 2 invalid arguments, configuration, inputs or output location, "
-            "or a file system error before the tasks ran (nothing run); "
+            "The group level needs --config with a [group] section and reads OUTPUT_DIR/dirconn "
+            "only: BIDS_DIR is neither read nor validated. Besides --config it uses only "
+            "--participant-label, --session-id and --verbose; every other option is ignored "
+            "with a warning, and --reports-only or --boilerplate-only with it exits 2. "
+            "Exit codes: 0 every task succeeded; 1 at least one task failed or a report could "
+            "not be written (the other outputs are kept); 2 invalid arguments, configuration, "
+            "inputs or output location, or a file system error of the run's own files (at the "
+            "group level group/ is then unchanged, see group.log); "
             "3 BIDS validation failed."
         ),
     )
@@ -64,7 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output directory; results go to OUT_DIR/dirconn. Outside BIDS_DIR, or below "
         "BIDS_DIR/derivatives.",
     )
-    parser.add_argument("analysis_level", choices=("participant", "group"), help="Analysis level.")
+    parser.add_argument(
+        "analysis_level",
+        choices=("participant", "group"),
+        help="Analysis level: 'participant' estimates connectivity, 'group' runs the group "
+        "statistics of [group] over the existing participant results.",
+    )
 
     filters = parser.add_argument_group("input selection")
     filters.add_argument(
@@ -90,7 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     config = parser.add_argument_group("configuration")
     config.add_argument(
-        "--config", type=Path, metavar="FILE", help="TOML configuration; default built in."
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help="TOML configuration; default built in. Required at the group level, where only "
+        "its [group] section is read.",
     )
     config.add_argument(
         "--set",

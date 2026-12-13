@@ -1,1 +1,2 @@
 tests/fixtures/bids_tiny/** -text
+tests/fixtures/bids_design/** -text

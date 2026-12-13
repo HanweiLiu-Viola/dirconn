@@ -19,6 +19,16 @@ def bids_tiny() -> Path:
     return FIXTURES / "bids_tiny"
 
 
+@pytest.fixture(scope="session")
+def bids_design() -> Path:
+    """Root of the committed paired-design BIDS dataset; read-only, never write into it.
+
+    Seven subjects, two conditions (``acq-A``, ``acq-B``), two recordings per condition and six
+    nodes with region and hemisphere; written by ``tools/make_bids_fixture.py --design``.
+    """
+    return FIXTURES / "bids_design"
+
+
 @pytest.fixture
 def bids_tiny_copy(bids_tiny: Path, tmp_path: Path) -> Path:
     """A private, writable copy of the tiny BIDS dataset."""

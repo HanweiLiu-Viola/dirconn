@@ -1,8 +1,9 @@
 # 0007 — Paired designs and the two-layer time reversal
 
 Date: 2026-12-08. Status: accepted. Revisit when a design needs more than two conditions, another
-rule for equal sample numbers or pairing across sessions, when the group level (dirconn 0.3.0, PR 5)
-starts reading the design record, or when a third method supports time reversal.
+rule for equal sample numbers or pairing across sessions, or when a third method supports time
+reversal. The group level reads the design record and the sidecars' `Design` block since
+dirconn 0.3.0; its own decisions are in [ADR 0009](0009-group-level.md).
 
 ## Question
 
@@ -194,4 +195,5 @@ the first `n_keep` valid ones), so they would fail on every pooled unit.
 
 - More than two conditions, other rules for equal sample numbers, pairing across sessions.
 - Figures of the time-reversal results other than `desc-trgc` in the participant report.
-- The group statistics and the group report (PR 5).
+- Not here: the group statistics and the group report read the design record and the `Design`
+  block; they have their own record, [ADR 0009](0009-group-level.md).

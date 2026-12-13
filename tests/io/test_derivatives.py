@@ -391,6 +391,26 @@ def test_time_resolved_table_keeps_sign_and_bits(tmp_path):
         assert value == v[NODES.index(s), NODES.index(t), 0, int(time)]
 
 
+def test_labels_that_look_like_numbers_or_na_stay_text(tmp_path):
+    # read_csv would read "1" as a number and "NA" / "None" as missing; only n/a is missing
+    nodes = ("1", "NA", "None")
+    v = np.array([[0.0, 0.1 / 3, np.nan], [-2.5e-9, 0.0, 7.0], [1 / 7, 123.456, 0.0]])
+    conn = Connectivity.from_array(
+        v, source=nodes, provenance=Provenance(method="not_registered", parameters={})
+    )
+    res = _write(tmp_path, [], {"1": conn}, conn=conn)
+    df = read_edges(res.edges)
+    pairs = [(s, t) for s in nodes for t in nodes if s != t]
+    assert list(zip(df.source, df.target, strict=True)) == pairs
+    assert list(df.band) == ["1"] * len(pairs)
+    values = _table_values(df)
+    assert np.isnan(values[("1", "None")])
+    for s, t in pairs:
+        if (s, t) != ("1", "None"):
+            assert values[(s, t)] == v[nodes.index(s), nodes.index(t)]
+    assert df["p"].isna().all() and df["p_adj"].isna().all()
+
+
 def test_unknown_method_flags_are_inferred(tmp_path):
     anti = _signed(method="not_registered")
     meta = json.loads(

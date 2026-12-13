@@ -587,6 +587,41 @@ def test_design_refuses_methods_without_mask_support():
     PipelineConfig.model_validate({"estimation": {"methods": ["gc", "ssgc"]}, "design": design})
 
 
+GROUP_TOML = """
+[group]
+conditions = ["MedOff", "MedOn"]
+
+[[group.family]]
+name = "directionTrgc"
+measures = ["ssgctr"]
+band = "beta"
+sources = ["M1"]
+targets = ["STN"]
+hemispheres = "ipsilateral"
+tests = ["zero:MedOff"]
+correction = "fdr_bh"
+exploratory = false
+"""
+
+
+def test_group_section_does_not_touch_participant_hashes(tmp_path):
+    base = '[estimation]\nmethods = ["gc", "ssgc"]\n\n' + SPEC_DESIGN_TOML
+    without = tmp_path / "without.toml"
+    without.write_text(base, encoding="utf-8")
+    with_group = tmp_path / "with.toml"
+    with_group.write_text(base + GROUP_TOML, encoding="utf-8")
+    cfg = load_config(without)
+    shared = load_config(with_group)  # participant ignores [group] (plan R1)
+    assert shared == cfg
+    assert config_hash(shared) == config_hash(cfg)
+    assert analysis_hash(shared) == analysis_hash(cfg)
+    # any other unknown top-level section is still an error
+    other = tmp_path / "other.toml"
+    other.write_text(base + GROUP_TOML + "\n[groups]\nalpha = 0.05\n", encoding="utf-8")
+    with pytest.raises(pydantic.ValidationError):
+        load_config(other)
+
+
 def test_design_overrides_change_a_design_that_is_set():
     cfg = PipelineConfig(design=DesignConfig(conditions=("MedOff", "MedOn")))
     changed = apply_overrides(cfg, ["design.conditions=Off,On", "design.min_valid_seconds=30"])

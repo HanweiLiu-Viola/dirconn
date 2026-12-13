@@ -107,8 +107,50 @@ def load_or_report(path: Path | None) -> PipelineConfig | None:
     return None
 
 
+def _group_hash_or_report(path: Path) -> tuple[bool, str | None]:
+    """Check the ``[group]`` table of a configuration file, if it has one.
+
+    Parameters
+    ----------
+    path : Path
+        TOML configuration.
+
+    Returns
+    -------
+    ok : bool
+        ``False`` after printing the errors of the ``[group]`` table, or when the file cannot be
+        read or parsed (`load_or_report` prints that error).
+    digest : str or None
+        The group config hash of a valid ``[group]`` table; ``None`` without one.
+    """
+    from dirconn.workflows.group_config import group_config_hash, load_group_config
+
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # pragma: no cover - exercised on 3.10 only
+        import tomli as tomllib
+
+    try:
+        has_group = "group" in tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, None
+    if not has_group:
+        return True, None
+    try:
+        group_cfg, _ = load_group_config(path)
+    except ValueError as exc:  # pydantic validation errors and GroupConfigError
+        for message in config_errors(exc):
+            error(f"configuration {path}: [group] {message}")
+        return False, None
+    return True, group_config_hash(group_cfg)
+
+
 def validate_config(path: Path) -> int:
     """Check a configuration file and print ``OK <config_hash>``.
+
+    A file with a ``[group]`` table is checked for the group level as well
+    (`dirconn.workflows.group_config.load_group_config`), and a second line
+    ``OK group <group_config_hash>`` follows.
 
     Parameters
     ----------
@@ -124,10 +166,14 @@ def validate_config(path: Path) -> int:
         return 2
     from dirconn.workflows.config import config_hash
 
-    cfg = load_or_report(Path(path))
-    if cfg is None:
+    path = Path(path)
+    cfg = load_or_report(path)
+    group_ok, group_hash = _group_hash_or_report(path)
+    if cfg is None or not group_ok:
         return 2
     print(f"OK {config_hash(cfg)}")
+    if group_hash is not None:
+        print(f"OK group {group_hash}")
     return 0
 
 

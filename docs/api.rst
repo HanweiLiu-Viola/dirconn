@@ -156,6 +156,18 @@ Statistics
    adjust_pvalues
    baseline_normalise
 
+The group level tests one value per subject with every parameter fixed and corrects inside one
+family (see :doc:`outputs` and :doc:`decisions/0009-group-level`). These names live in
+``dirconn.stats.signed_rank``:
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   stats.signed_rank.signed_rank_test
+   stats.signed_rank.adjust
+   stats.signed_rank.SignedRankResult
+
 Figures
 -------
 
@@ -224,6 +236,22 @@ writer of the ``dirconn-graph`` result from ``dirconn.io.graph_derivatives`` (se
    io.graph_derivatives.graph_result_files
    io.graph_derivatives.read_graph_table
    io.graph_derivatives.rebuild_null_auc
+
+Reports
+-------
+
+The group report ``group.html`` is built from the files of one group-level run and computes no
+statistic; it refuses to be built when the configuration of that run cannot be found (see
+:doc:`outputs`). The participant report has its own page, :doc:`report`.
+
+.. currentmodule:: dirconn
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   reports.group.build_group_report
+   reports.group.GroupReportError
 
 Files and data
 --------------

@@ -1,7 +1,8 @@
 # 0004 — The participant report
 
-Date: 2026-11-23. Status: accepted. Revisit when the group level arrives (0.3.0) or when a result file
-gains a field the report should show.
+Date: 2026-11-23. Status: accepted. Revisit when a result file gains a field the report should show.
+The group report `group.html` follows the same rules and is described in
+[ADR 0009](0009-group-level.md).
 
 ## Question
 
@@ -88,7 +89,9 @@ keep the data?
 
 ## Not done
 
-- **No group-level report.** The group level arrives in 0.3.0.
+- **No group-level report in this record.** `group.html` is a separate page, built by
+  `dirconn.reports.group` under the same rules (read the files, compute nothing); see
+  [ADR 0009](0009-group-level.md) and [outputs](../outputs.rst).
 - **No leakage annotation, no null-distribution figures, no pre-z-score variance** (items 2, 4 and 5).
 - **No other output language and no `output.figures` switch.** The report is English; the configuration
   has no option for figures or language.
