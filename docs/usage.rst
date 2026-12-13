@@ -4,17 +4,21 @@ Command line
 ``dirconn-bids`` runs the dirconn pipeline on a BIDS dataset, following the BIDS App convention::
 
    dirconn-bids BIDS_DIR OUTPUT_DIR participant [options]
+   dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE [options]
 
 It reads the region-level (or sensor-level) time series of every selected recording, prepares them,
 estimates directed connectivity with the configured methods, tests it, runs the controls and writes a
 derivatives dataset to ``OUTPUT_DIR/dirconn`` (see :doc:`outputs`). What is computed is set by a TOML
 file (see :doc:`configuration`); the command line selects the inputs and the resources.
 
-Only the participant level exists so far; the group level is planned for dirconn 0.3.0 (until then
-it stops with exit code 2 and the message "available in dirconn 0.3.0"). After every participant
-run the command writes a report page ``sub-XX.html`` for each subject of the run and the methods
-boilerplate ``logs/CITATION.*`` into the output dataset (see :doc:`report`). ``--reports-only`` and
-``--boilerplate-only`` write them again from existing outputs without computing anything.
+After every participant run the command writes a report page ``sub-XX.html`` for each subject of
+the run and the methods boilerplate ``logs/CITATION.*`` into the output dataset (see
+:doc:`report`). ``--reports-only`` and ``--boilerplate-only`` write them again from existing
+outputs without computing anything.
+
+The group level (`The group level`_) tests the participant results of a paired design across
+subjects. It reads ``OUTPUT_DIR/dirconn`` only and writes the tables of ``group/`` and the page
+``group.html``.
 
 Install
 -------
@@ -65,7 +69,10 @@ Positional arguments
    participant`` writes ``/data/bids/derivatives/dirconn`` and can be run again on the same dataset.
 
 ``participant`` | ``group``
-   The analysis level; ``group`` is not available yet (exit code 2).
+   The analysis level. ``participant`` analyses each selected recording (or, with ``[design]``,
+   each pooled condition of a subject). ``group`` tests the results of such a run across subjects
+   (`The group level`_); it needs ``--config`` with a ``[group]`` section, reads
+   ``OUTPUT_DIR/dirconn`` only and does not read ``BIDS_DIR``.
 
 A BIDS directory whose name is a subcommand (``validate-config`` or ``list-methods``) must be written
 with a path prefix, for example ``./list-methods``, or it is read as the subcommand.
@@ -107,7 +114,8 @@ Configuration
 
 ``--config FILE``
    The TOML configuration; without it, the built-in default (see :doc:`configuration`). Unknown keys
-   are errors.
+   are errors. At the group level the option is required and only the ``[group]`` section of the
+   file is read.
 ``--set KEY=VALUE``
    Override one field by its dotted path, after the file is read; may be repeated, and the overrides
    are applied in order before the whole configuration is validated again. The value is split on the
@@ -168,7 +176,8 @@ Other options
    ``OUTPUT_DIR/dirconn``; nothing is recomputed. The subjects are the ``--participant-label`` values
    (default: every ``sub-*`` directory of the dataset). ``BIDS_DIR`` is not read, ``bids-validator`` is
    not run, and ``--config``, ``--set`` and the input filters are ignored with a warning. Exit code 2
-   when ``OUTPUT_DIR/dirconn`` has no ``dirconn.toml`` or a requested subject has no results.
+   when ``OUTPUT_DIR/dirconn`` has no ``dirconn.toml`` or a requested subject has no results, and
+   also when the option is given with the group level, which writes ``group.html`` on every run.
 ``--boilerplate-only``
    Rewrite only the methods boilerplate (``logs/CITATION.*``) from the existing outputs, under the
    same conditions. It excludes ``--reports-only``.
@@ -185,7 +194,8 @@ Subcommands
 
 ``dirconn-bids validate-config FILE``
    Check a TOML configuration and print ``OK <config hash>``; errors go to stderr, one per line, and
-   give exit code 2.
+   give exit code 2. A file with a ``[group]`` table is checked for the group level as well, and a
+   second line ``OK group <group config hash>`` follows.
 ``dirconn-bids list-methods``
    List the methods that ``estimation.methods`` accepts, one per line after a header, with the columns
    ``name``, ``report_kind``, ``frequency_resolved``, ``supports_mask`` and ``backend``.
@@ -233,22 +243,31 @@ Exit codes
 Code   Meaning
 =====  =================================================================================================
 0      Every task succeeded or was already done.
-1      At least one task failed. The outputs of the other tasks are kept; each failure leaves a
+1      A result was computed but something after it failed. At the participant level: at least one
+       task failed. The outputs of the other tasks are kept; each failure leaves a
        ``crash-<key>.txt`` file in the run directory, and its label is logged. With ``[design]``, a
        subject whose recordings could not be planned (for example an unreadable file) counts as a
        failed task and leaves ``crash-design-<plan label>.txt``. Also 1 when a report
        could not be written (``crash-report-<subject>.txt`` in the run directory, or in
-       ``logs/reports-<time>-<pid>/`` with ``--reports-only``); the results are kept.
-2      The run did not start: invalid arguments, configuration or ``--set`` override; ``BIDS_DIR``
-       missing; an output location inside ``BIDS_DIR``; no matching recordings, an ambiguous layout or
-       an invalid filter file; a task, acquisition or run filter with ``[design]``; an output dataset
-       written with a different configuration, or whose
-       stored ``dirconn.toml`` is not a valid configuration; the ``app`` extra missing; the group level;
-       with ``--reports-only`` or ``--boilerplate-only``, an output dataset or subject that does not
-       exist, or both options together; ``bids-validator`` failing to start. Or the run stopped on a file system
-       error in its own files (dataset files, run directory, log, provenance; the message starts with
-       ``the run stopped:``), before or while the tasks ran: tasks that had finished keep their
-       results and are skipped by the next run.
+       ``logs/reports-<time>-<pid>/`` with ``--reports-only``); the results are kept. At the group
+       level only a report failure gives 1: ``group/`` holds the new tables,
+       ``crash-report-group.txt`` lies in the group run directory, and the ``group.html`` of the
+       previous run stays beside the new tables. The error line is then the last line of the
+       output; there is no ``group done`` line.
+2      Nothing was computed, or the run stopped before it could write its result: invalid
+       arguments, configuration or ``--set`` override; the ``app`` extra missing; a file system
+       error in the run's own files (dataset files, run directory, log, provenance; the message
+       starts with ``the run stopped:`` or ``the group run stopped:``). At the participant level
+       also: ``BIDS_DIR`` missing; an output location inside ``BIDS_DIR``; no matching recordings,
+       an ambiguous layout or an invalid filter file; a task, acquisition or run filter with
+       ``[design]``; an output dataset written with a different configuration, or whose stored
+       ``dirconn.toml`` is not a valid configuration; with ``--reports-only`` or
+       ``--boilerplate-only``, an output dataset or subject that does not exist, or both options
+       together; ``bids-validator`` failing to start. Tasks that had finished keep their results
+       and are skipped by the next run. At the group level also: no ``--config``, or a file
+       without a usable ``[group]`` section; ``--reports-only`` or ``--boilerplate-only`` with it;
+       a participant output the group level cannot use (`The group level`_). After a file system
+       error the old ``group/`` is unchanged and the new tables wait in ``group.tmp-<pid>/``.
 3      ``bids-validator`` rejected the dataset.
 =====  =================================================================================================
 
@@ -372,6 +391,147 @@ Limitations
 * The time-reversed contrasts (``desc-trgc``, ``desc-ssgctr``) weaken, but do not remove, an
   asymmetry produced by noise, for example by a different signal-to-noise ratio of a MEG region
   and an LFP contact.
+
+The group level
+---------------
+
+The group level tests the participant results of a paired design across subjects::
+
+   dirconn-bids validate-config my_config.toml      # prints OK <config hash> and OK group <group hash>
+   dirconn-bids /data/bids /data/out group --config my_config.toml -v
+
+It reads ``OUTPUT_DIR/dirconn``, computes one value per subject for every hypothesis of the
+``[group]`` section, tests it with the Wilcoxon signed-rank test, corrects within each family and
+writes the tables of ``OUTPUT_DIR/dirconn/group`` and the page ``OUTPUT_DIR/dirconn/group.html``
+(see :doc:`outputs`). It never writes below ``sub-*`` and never writes ``dirconn.toml``: the
+participant results stay as they are. When it finishes it prints two lines to stderr::
+
+   dirconn-bids: group report /data/out/dirconn/group.html
+   dirconn-bids: group done; 12 subjects, 84 tests; /data/out/dirconn/group
+
+What it needs
+~~~~~~~~~~~~~
+
+* An output dataset of a participant run **with a** ``[design]`` **section** (`A paired design`_):
+  the group level takes the conditions of each subject from the design records
+  ``sub-XX[/ses-YY]/sub-XX[_ses-YY]_design.json`` and finds the results through the ``Design``
+  block of the result sidecars. A single recording per subject cannot be tested.
+* The long tables: the participant configuration must have ``output.long_table = true``, because
+  the group level reads the values from the ``_edges.tsv`` files.
+* One plan per subject after ``--participant-label`` and ``--session-id``. The statistical unit is
+  the subject, so a subject with two sessions or two data types left in the selection stops the
+  run; select one with ``--session-id``.
+* The same analysis for every subject: all design records must carry the same ``AnalysisHash``,
+  and every plan's conditions must be the two ``[group].conditions``.
+* Results that match their design record. A result whose ``Design.Sha256`` is no longer the digest
+  of the record (the participant level was rerun for other subjects only) is *stale*: that subject
+  is left out of the tests that need it, with the reason ``stale_result``, and the completeness
+  matrix of the report shows it.
+
+``BIDS_DIR`` must be given, because the BIDS App convention asks for it, but the group level
+neither reads nor validates it, and it does not check where ``OUTPUT_DIR`` lies.
+
+Options
+~~~~~~~
+
+Besides ``--config`` the group level uses only ``--participant-label``, ``--session-id`` and
+``-v``. Every other option of a run (``--task-id``, ``--run-id``, ``--bids-filter-file``,
+``--set``, ``--work-dir``, ``--nprocs``, ``--omp-nthreads``, ``--mem-mb``,
+``--resource-monitor``, ``--skip-bids-validation``) is ignored with one warning each, also when
+its value is the default: ``--nprocs 1`` warns too. The warnings come before the error of a
+missing ``--config``. ``--reports-only`` and ``--boilerplate-only`` stop the command with exit
+code 2; the group level writes ``group.html`` on every run. No ``bids-validator`` is started, and
+``--omp-nthreads`` is not written to ``OMP_NUM_THREADS`` or the other thread variables, since the
+group level starts no worker.
+
+The configuration
+~~~~~~~~~~~~~~~~~
+
+``--config`` is required, and only the ``[group]`` section is read (see :doc:`configuration` for
+every key). One file can serve both levels: the participant level drops ``[group]`` before it
+validates the file, so the section changes neither the configuration hash nor the analysis hash.
+For that reason the stored ``OUTPUT_DIR/dirconn/dirconn.toml`` holds no ``[group]`` table: keep
+your own file and pass it to both levels.
+
+.. code-block:: toml
+
+   [group]
+   conditions = ["MedOff", "MedOn"]
+   exclude_nodes = "exclusions.tsv"        # relative to this file; optional
+   condition_order_randomised = false
+   alpha = 0.05
+
+   [[group.family]]
+   name = "directionTrgc"
+   measures = ["ssgctr"]
+   band = "beta"
+   sources = ["M1", "SMA", "PFC"]
+   targets = ["STN"]
+   hemispheres = "ipsilateral"
+   tests = ["zero:MedOff", "zero:MedOn"]
+   correction = "fdr_bh"
+   exploratory = false
+
+   [[group.matrix]]
+   name = "trgcMatrix"
+   measure = "ssgctr"
+   band = "beta"
+   nodes = ["M1-L", "SMA-L", "PFC-L", "M1-R", "SMA-R", "PFC-R", "STN-L", "STN-R"]
+   tests = ["zero:MedOff", "zero:MedOn", "MedOn-MedOff"]
+   correction = "fdr_bh"
+   exploratory = true
+
+This runs, for the ipsilateral side, the three region pairs ``M1 -> STN``, ``SMA -> STN`` and
+``PFC -> STN`` of the time-reversed contrast ``ssgctr`` in the band ``beta`` against zero in each
+condition, with one Benjamini-Hochberg family per condition; and the node-by-node panel of the
+same measure for both conditions and their difference. A hypothesis with fewer than five subjects
+gets a subject count and no p-value. ``alpha`` sets the stars and the counts of the report only; it
+changes no number in the tables.
+
+What makes it stop
+~~~~~~~~~~~~~~~~~~
+
+The group level computes nothing when the output it reads does not fit the configuration. Each of
+these gives exit code 2, one message on stderr and no traceback:
+
+* ``OUTPUT_DIR/dirconn`` has no ``dirconn.toml``, or that file sets
+  ``output.long_table = false``;
+* the dataset holds no design record, or none is left by ``--participant-label`` and
+  ``--session-id``;
+* the design records carry different ``AnalysisHash`` values, a plan's conditions differ from
+  ``[group].conditions``, or a subject has more than one plan that is not skipped;
+* two result sidecars answer the same plan, condition and measure. Do not keep copies of results
+  below ``sub-XX/``: a second ``*_conn.json`` for one plan, condition and estimator stops the run;
+* no subject has a result of a measure's ``desc``. Check the spelling, and remember that a control
+  result such as ``ssgctr`` or ``trgc`` exists only for the methods in
+  ``controls.time_reversal_methods`` of the participant run;
+* the ``exclude_nodes`` table cannot be read, is empty, lacks one of its three columns, or names a
+  participant or a node that does not exist (a misspelt node is never ignored);
+* a measure cannot be read from a result: ``net()`` of an already antisymmetric result, a measure
+  of a matrix that is not antisymmetric, a band that no edge table has, or a damaged edge table;
+* a family with ``hemispheres = "ipsilateral"`` or ``"contralateral"`` meets a node without a
+  hemisphere, or a region pair with more than one edge on one hemisphere pair;
+* ``group/`` is missing while a ``group.old-*`` directory exists (see :doc:`outputs`).
+
+A run that starts but cannot replace ``group/`` also gives exit code 2; the old ``group/`` is then
+unchanged and the new tables wait in ``group.tmp-<pid>/``. A ``group.html`` that cannot be written
+gives exit code 1 and leaves the tables in place.
+
+Limitations
+~~~~~~~~~~~
+
+* The group level reads the participant results only. It does not know in which order the
+  recordings of the two conditions were made. In a dataset where one condition always comes first,
+  as ``MedOff`` before ``MedOn`` in ds004998, a contrast between the conditions also holds order,
+  fatigue and time effects. Set ``condition_order_randomised = true`` only when the order really
+  was randomised; the report states which case it is.
+* A time-reversed measure weakens an asymmetry that comes from noise, but it does not remove it.
+  Two signal types with different signal-to-noise ratios, such as a MEG region and an LFP contact,
+  can still differ.
+* A hypothesis with fewer than five subjects gets no p-value. This rule follows the hand
+  implementation of the reproduction; it is not a statistically optimal choice.
+* The paired design supports two conditions and the ``first`` equalisation rule only
+  (`A paired design`_).
 
 Graph analysis of one matrix: ``dirconn-graph``
 -----------------------------------------------
@@ -502,4 +662,6 @@ Where to look after a run
 
 ``OUTPUT_DIR/dirconn/logs/run-<UTC start time>-<pid>/`` holds the log, the progress lines, the crash
 files and the provenance of that run; :doc:`outputs` describes every file. ``OUTPUT_DIR/dirconn/sub-XX.html`` is the report of
-a subject (:doc:`report`).
+a subject (:doc:`report`). A group run writes ``logs/group-run-<UTC start time>-<pid>/`` with its
+log, its provenance and a copy of the configuration, the tables of ``group/`` and the page
+``group.html``.

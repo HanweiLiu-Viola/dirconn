@@ -101,4 +101,5 @@ gives the Type I calibration of the graph tests.
    decisions/0006-segments
    decisions/0007-design-and-time-reversal
    decisions/0008-graph-analysis
+   decisions/0009-group-level
    glossary

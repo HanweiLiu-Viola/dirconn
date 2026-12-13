@@ -15,6 +15,13 @@ The tree
        dataset_description.json
        dirconn.toml                                  configuration of the first run
        sub-01.html                                   report of subject 01
+       group.html                                    group report (after a group run)
+       group/                                        group results of one run
+         desc-ssgctr_subjects.tsv
+         desc-directionTrgc_stats.tsv
+         desc-directionTrgc_values.tsv
+         desc-trgcMatrix_zeroMedOff_matrix.tsv
+         provenance.json
        logs/
          CITATION.html, .md, .tex, .bib              methods text of the dataset
          run-20261117T094834-12184/                  one directory per run
@@ -27,6 +34,10 @@ The tree
            environment-lock.txt
            dirconn.toml                              effective configuration of this run
            design.json                               with [design]: copy of the design records
+         group-run-20261212T081500Z-4312/            one directory per group run
+           group.log
+           provenance.json                           copy of group/provenance.json
+           group_config.toml                         copy of the --config file
        sub-01/
          figures/
            sub-01_desc-summary_overview.json         subject-level reportlets
@@ -350,6 +361,192 @@ as a changed ``Sha256`` after another plan of the same subject and session chang
 pooled unit of that record again. When a plan is skipped while results of its pooled units from
 an earlier run are still in place, the run logs a warning naming them; they are never deleted, and
 their ``Design.Sha256`` no longer matches the record.
+
+Group results
+-------------
+
+``dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE`` (see :doc:`usage`) writes the tables of
+one group-level run to ``OUTPUT_DIR/dirconn/group``, the page ``group.html`` next to it and its
+log, provenance and configuration copy to ``logs/group-run-<UTC start time>-<pid>/``. It writes
+nothing below ``sub-*`` and never writes ``dirconn.toml``. Every file name carries a ``desc``
+entity built from the names of the configuration: a ``[[group.family]]`` or ``[[group.matrix]]``
+``name``, a measure label (``<desc>``, ``<desc>Reverse``, ``<desc>Net``) or a test label
+(``zero<c>``, ``<a>Minus<b>``), all letters and digits.
+
+Every table is tab-separated with ``n/a`` for a missing value and LF line endings, as the
+``_edges.tsv`` files are; floats are written in their shortest form that reads back to the same
+bits. Read them as :func:`~dirconn.io.derivatives.read_edges` reads an edge table: ``n/a`` as the
+only missing value and every label column as text, so a node named ``NA`` or ``1`` keeps its name.
+
+``group/desc-<measure>_subjects.tsv``
+   The values of one measure, one row per subject, condition, band and ordered node pair; one
+   file per measure of the whole configuration. Columns: ``participant_id`` (``sub-<label>``),
+   ``session``, ``condition``, ``plan``, ``source``, ``target``, ``source_region``,
+   ``target_region``, ``source_hemisphere``, ``target_hemisphere`` (from the sidecar's
+   ``NodeLabels``, ``NodeRegions`` and ``NodeHemispheres``), ``band``, ``value`` and ``excluded``
+   (``excluded_node`` when the source or the target is in the ``exclude_nodes`` table of that
+   participant). A subject whose plan was skipped, and a condition without a usable result, have
+   no row here; the reason is in ``provenance.json``.
+
+``group/desc-<family>_values.tsv``
+   The subject values of one ``[[group.family]]`` block after the hemisphere pooling, which the
+   paired plots of the report draw. Columns: ``measure`` (as written in the configuration),
+   ``participant_id``, ``condition``, ``hypothesis`` (``"<source region>-><target region>"``, or
+   the node pair with ``hemispheres = "none"``), ``source_region``, ``target_region``, ``source``,
+   ``target``, ``side`` (``ipsi``, ``contra`` or ``none``), ``value`` (the arithmetic mean over
+   the available node pairs), ``pairs`` (the pairs that entered the mean, ``"<source>><target>"``,
+   sorted and joined by ``;``) and ``reason`` (set only when there is no value).
+
+``group/desc-<family>_stats.tsv``
+   The tests of one ``[[group.family]]`` block, one row per measure, test and hypothesis.
+   Columns: ``family_id`` (``"<family>/<side>/<measure>/<test>"``, the identifier of the
+   correction family), ``family``, ``index`` (the row's number in its correction family, from 1),
+   ``family_size`` (the rows of that family with a p-value), ``side``, ``measure``, ``test``,
+   ``hypothesis``, ``source_region``, ``target_region``, ``source``, ``target``, ``n``,
+   ``n_zero``, ``n_ties``, ``method`` (``exact`` or ``asymptotic``), ``median``, ``q1``, ``q3``,
+   ``mean``, ``p``, ``p_adj``, ``rbc`` (the rank-biserial correlation), ``correction`` and
+   ``exploratory``. A hypothesis with fewer than five subjects has only ``n``; one whose
+   differences are all zero has no ``method``, ``p`` and ``rbc``. A row without ``p`` is outside
+   its correction family and has no ``p_adj``.
+
+``group/desc-<matrix>_<test>_matrix.tsv``
+   One panel of a ``[[group.matrix]]`` block, one file per test. Columns: ``i``, ``j`` (the
+   positions of ``source`` and ``target`` in the node order, from 0), ``source``, ``target``,
+   ``n``, ``n_zero``, ``n_ties``, ``method``, ``median``, ``q1``, ``q3``, ``mean``, ``p``,
+   ``p_adj`` and ``rbc``. The rows are the whole N x N panel in row-major order, the diagonal
+   included (``n`` is 0 there, every other column is missing). Only the cells ``i < j`` are
+   tested and corrected; a cell ``i > j`` mirrors the cell ``[j, i]``: ``p``, ``p_adj``, ``n``,
+   ``n_zero``, ``n_ties`` and ``method`` are the same, ``median``, ``mean`` and ``rbc`` are
+   negated, and ``q1`` and ``q3`` swap places under the negation. A mirrored zero is written as
+   ``-0.0``.
+
+``group/provenance.json``
+   What the run read and what it left out (``json.dumps(sort_keys=True, indent=2)``):
+
+   .. list-table::
+      :header-rows: 1
+      :widths: 20 80
+
+      * - Key
+        - Content
+      * - ``Inputs``
+        - One entry per result used: ``Participant``, ``Session``, ``Condition``, ``Desc``,
+          ``Sidecar``, ``Sha256``, ``Edges``, ``EdgesSha256`` and ``TaskKey``; the paths are
+          relative to the derivatives root.
+      * - ``AnalysisHash``
+        - The analysis hash shared by every design record the run read.
+      * - ``DesignRecords``
+        - One per subject: ``Participant``, ``Plan``, ``Path`` and ``Sha256``.
+      * - ``GroupConfigHash``
+        - Hash of the ``[group]`` section (see :doc:`configuration`).
+      * - ``ExcludeNodes``
+        - ``Path`` (resolved, machine-specific), ``Written`` (as written in the configuration)
+          and ``Sha256`` of the table's bytes; ``null`` without ``exclude_nodes``.
+      * - ``Versions``
+        - Versions of dirconn, Python, numpy, scipy and pandas.
+      * - ``Tests``
+        - One entry per test: for a family ``FamilyId``, ``Hypothesis``, ``Included`` (the
+          participants of the test vector) and ``Excluded`` (participant to reason); for a matrix
+          ``Matrix``, ``Test``, ``Included`` and ``Excluded``.
+      * - ``Excluded``
+        - ``Subjects`` (participant to the ``design_skipped`` text), ``Results`` (``Participant``,
+          ``Condition``, ``Desc``, ``Reason`` of every missing or stale result), ``Nodes`` (the
+          rows of the ``exclude_nodes`` table that were used) and ``Tests`` (participant to the
+          distinct reasons with which it was left out of some test).
+      * - ``IgnoredSections``
+        - The other top-level sections of the configuration file, which the group level ignores.
+      * - ``Argv``, ``Started``, ``Finished``
+        - The command line, and the start and end in ISO 8601, UTC.
+
+Why a subject is left out
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The reasons are a fixed vocabulary; the report explains each of them on the page.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Reason
+     - Meaning
+   * - ``design_skipped: …``
+     - The participant level skipped the subject's plan; the text of the design record follows.
+   * - ``missing_result``
+     - The participant level wrote no result for this condition and measure.
+   * - ``stale_result``
+     - The result no longer matches its design record (``Design.Sha256``): the participant level
+       was rerun for other subjects only. Rerun it for this subject.
+   * - ``no_edge``
+     - No node pair of the hypothesis has a value for this subject.
+   * - ``hemisphere_mismatch``
+     - The two conditions of a paired test do not have the same available node pairs, so the
+       difference would mix different pairs.
+   * - ``excluded_node``
+     - Every node pair of the hypothesis touches a node of the ``exclude_nodes`` table.
+
+A subject can be left out of one test and used in another: the reasons are per test, which is why
+``Tests`` in the provenance and the completeness matrix of the report list them per test. A family
+with ``hemispheres = "none"`` that has no node pair at all produces no ``Tests`` entry; its
+subjects then appear only under ``Excluded``.
+
+How ``group/`` is replaced
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A group run never adds to an older ``group/``: a directory always holds the output of one
+configuration. The run writes everything into ``group.tmp-<pid>/``, renames the old ``group/`` to
+``group.old-<pid>/``, renames the new directory to ``group/`` and deletes the old one;
+``group.html`` is written to a temporary name and moved into place. Therefore:
+
+* **Two group runs on one output directory at the same time are not supported.** Between the two
+  renames there is a short moment without a ``group/``.
+* After a failure before the swap, the old ``group/`` is untouched and ``group.tmp-<pid>/`` stays
+  for inspection. You may delete it. A run logs a warning for each ``group.tmp-*`` and
+  ``group.old-*`` of another process that it finds, and leaves it in place.
+* If a file of ``group/`` is held open (as Windows does for an open file), the replacement fails:
+  the command stops with exit code 2, ``group/`` is unchanged, ``group.log`` names the directory
+  and the new outputs wait in ``group.tmp-<pid>/``. Close the file and run again.
+* If ``group/`` is missing while a ``group.old-*`` exists, an earlier run stopped between its two
+  renames and that directory may be the only complete copy. The run refuses to start and asks you
+  to rename it back to ``group/`` or to delete it.
+
+The group run directory
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``logs/group-run-<UTC start time>-<pid>/``, the start time as ``YYYYmmddTHHMMSSZ`` with ``-2``,
+``-3``, ... appended when a run of the same process started in the same second. It holds
+``group.log`` (debug level; stderr shows what ``-v`` asks for), a copy of ``provenance.json`` and
+``group_config.toml``, the bytes of the ``--config`` file. A report that could not be written
+leaves ``crash-report-group.txt`` here. **Keep the run directory of the run that wrote**
+``group/``: ``group.html`` is built from it.
+
+``group.html``
+~~~~~~~~~~~~~~
+
+The group report, one self-contained page with inline CSS and SVG, no script and no external
+resource except the DOI links. It is written after every group run, from the tables of ``group/``
+and ``group/provenance.json``: it computes no statistic, every number on the page is read from a
+file. Its seven sections are summary, completeness, family results, paired values, matrices,
+methods and limitations. ``alpha`` of the ``[group]`` section drives the stars and the counts of
+significant tests only.
+
+The page needs the configuration of the run that wrote ``group/``, which it takes from the
+``logs/group-run-*`` directory whose ``provenance.json`` copy is byte-identical to
+``group/provenance.json``. If that directory is gone, the report is refused
+(:class:`~dirconn.reports.group.GroupReportError`) unless another run kept a configuration with
+the same ``GroupConfigHash``; the footer of the page then says which run the configuration came
+from. The configuration decides ``alpha``, the stars, the order of the blocks and one sentence of
+the limitations, so a configuration of another run would put wrong numbers on the page.
+
+Numbers
+~~~~~~~
+
+The tests are :func:`~dirconn.stats.signed_rank.signed_rank_test` (Wilcoxon signed-rank, fixed
+parameters) and the correction is :func:`~dirconn.stats.signed_rank.adjust`. Against the
+hand-written ds004998 analysis the adjusted p-values are bitwise equal wherever the Wilcoxon
+p-value is exact. With an asymptotic p-value (a zero difference, a tie, or more than 50 subjects)
+the largest adjusted value of a Benjamini-Hochberg family can differ by one unit in the last
+place: dirconn keeps ``p_adj >= p`` for that value, while ``p * m / m`` can round one unit below
+``p``.
 
 Graph results
 -------------

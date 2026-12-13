@@ -19,7 +19,9 @@ The file
 * **Sections.** ``[input]``, ``[prepare]`` (with ``[prepare.lock]``), ``[estimation]`` (with
   ``[estimation.bands]``, the optional ``[estimation.freqs]`` and one sub-table per method),
   ``[statistics]``, ``[controls]``, ``[output]``, ``[execution]`` and the optional ``[design]``,
-  plus the top-level ``schema_version``.
+  plus the top-level ``schema_version``. The optional ``[group]`` section (with its
+  ``[[group.family]]`` and ``[[group.matrix]]`` blocks) belongs to the group level: the
+  participant level drops it before it validates the file, so one file serves both levels.
 * **No null in TOML.** TOML has no null value, so the nullable fields (``prepare.resample_hz`` and
   ``input.description``) are switched off with the string ``"null"`` (any case), in the file or with
   ``--set key=null``. The configuration that dirconn writes back (``dirconn.toml`` in the output)
@@ -60,6 +62,12 @@ the whole configuration. ``analysis_hash`` covers only the sections that change 
 empty and ``design`` when it is set. It is part of every task key, and an
 output directory refuses a run whose analysis hash or ``input`` section differ from the ones it was
 created with; ``output`` and ``execution`` may change between runs (see :doc:`usage`).
+
+``[group]`` is in neither hash: it is dropped before the participant configuration is validated.
+It has a hash of its own, the *group configuration hash*, which ``validate-config`` prints as a
+second line ``OK group <hash>`` and a group run records in ``group/provenance.json`` under
+``GroupConfigHash``. The ``exclude_nodes`` path enters it as written in the file, so the hash does
+not depend on where the file lies.
 
 Fields
 ------
@@ -510,6 +518,204 @@ writes are described in :doc:`outputs`.
      - number > 0
      - ``60.0``
      - A subject whose ``n_keep`` is below this many seconds is skipped, with the reason recorded.
+
+``[group]``: the group level
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``group``
+   Optional section, read by ``dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE`` only (see
+   :doc:`usage`). The participant level drops it, so the same file serves both levels and the
+   section changes neither hash of the participant analysis. It holds the two conditions of the
+   paired design, the node exclusions, the ``alpha`` of the report and the hypotheses: one
+   ``[[group.family]]`` block for each set of region-to-region hypotheses and one
+   ``[[group.matrix]]`` block for each node-by-node panel. At least one block is required. Every
+   field of a block is required; the section has no partial defaults.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 20 35
+
+   * - Field
+     - Type
+     - Default
+     - Meaning
+   * - ``group.conditions``
+     - list of two strings
+     - required
+     - The two conditions of the paired design, distinct BIDS labels (letters and digits). They
+       must be, as a set, the conditions of every design record the run reads.
+   * - ``group.exclude_nodes``
+     - string or ``"null"``
+     - ``"null"``
+     - Path of a tab-separated table of nodes to leave out, with the columns ``participant_id``
+       (``sub-<label>``), ``node`` (a label of the result's ``NodeLabels``) and ``reason``. Write
+       the path **relative to the configuration file**, with ``/`` separators: it is resolved
+       against the directory of that file, and it enters the group configuration hash as written.
+       An absolute path, or a Windows path with ``\``, makes the hash machine-specific. A node
+       that no result of that participant has stops the run, so a typo is never ignored.
+   * - ``group.condition_order_randomised``
+     - boolean
+     - ``false``
+     - Whether the order of the two conditions was randomised across subjects. It changes no
+       number; the report states the case and, when it is ``false``, adds the sentence that a
+       contrast also holds order, fatigue and time effects.
+   * - ``group.alpha``
+     - number in (0, 1)
+     - ``0.05``
+     - Threshold of the adjusted p-values for the stars and the counts of ``group.html``. It
+       changes no value of the output tables.
+
+``[[group.family]]``: region-to-region hypotheses
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+One block holds the hypotheses of one hemisphere side. Each (family, side, measure, test) is one
+correction family; its hypotheses are the region pairs ``sources`` x ``targets``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 55
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``name``
+     - string
+     - Name of the block, a BIDS label (letters and digits only), unique among the families and
+       matrices. It becomes the ``desc`` of the output files, for example
+       ``desc-directionTrgc_stats.tsv``.
+   * - ``measures``
+     - list of strings
+     - The measures, at least one, no repeats (see `The measure grammar`_).
+   * - ``band``
+     - string
+     - Name of the band of the participant results, for example ``beta``.
+   * - ``sources``, ``targets``
+     - lists of strings
+     - Source and target regions (the sidecar's ``NodeRegions``), at least one each, no repeats.
+       The hypotheses are the pairs, sources outer, in configuration order.
+   * - ``hemispheres``
+     - ``"ipsilateral"``, ``"contralateral"`` or ``"none"``
+     - Which node pairs enter a region pair: the same hemisphere (side ``ipsi``), opposite
+       hemispheres (``contra``), or the nodes without a hemisphere (``none``). The value of a
+       region pair is the arithmetic mean over the available node pairs. With ``"none"`` every
+       node pair is its own hypothesis. A block has one side; write the two sides as two blocks.
+   * - ``tests``
+     - list of strings
+     - The tests, at least one, no repeats (see `The tests`_).
+   * - ``correction``
+     - ``"fdr_bh"``, ``"holm"``, ``"bonferroni"`` or ``"none"``
+     - Multiple-comparison correction inside each correction family.
+   * - ``exploratory``
+     - boolean
+     - Whether the family is exploratory. It changes no number; the report says so.
+
+``[[group.matrix]]``: node-by-node panels
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+One block gives one panel per test, and each (matrix, test) is one correction family. Only the
+node pairs ``i < j`` are tested; the cells ``i > j`` mirror them, so the measure must be
+antisymmetric (a time-reversed contrast, or ``net(<desc>)``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 55
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``name``
+     - string
+     - Name of the block, a BIDS label, unique among the families and matrices.
+   * - ``measure``
+     - string
+     - One measure (see `The measure grammar`_).
+   * - ``band``
+     - string
+     - Name of the band of the participant results.
+   * - ``nodes``
+     - list of strings or ``"all"``
+     - The node labels in panel order, at least two, no repeats; ``"all"`` takes the nodes of the
+       results, which must then be the same in every result. A node that no result has stops the
+       run.
+   * - ``tests``
+     - list of strings
+     - The tests, at least one, no repeats (see `The tests`_).
+   * - ``correction``
+     - ``"fdr_bh"``, ``"holm"``, ``"bonferroni"`` or ``"none"``
+     - Correction over the cells ``i < j`` of one panel.
+   * - ``exploratory``
+     - boolean
+     - Whether the matrix is exploratory.
+
+A repeated entry in ``measures``, ``sources``, ``targets``, ``tests`` or ``nodes`` is refused: it
+would count one hypothesis twice in its correction family, or give two families one identifier.
+The same measure in two different blocks is allowed.
+
+The measure grammar
+^^^^^^^^^^^^^^^^^^^
+
+A measure names one participant result by its ``desc`` entity and how to read its edge table. With
+``v`` the edge value of the result and the pair ``(s, t)`` the influence ``s -> t``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 21 35
+
+   * - Written
+     - Value at ``(s, t)``
+     - File label
+     - Allowed for
+   * - ``<desc>``
+     - ``v[s, t]``
+     - ``<desc>``
+     - every result
+   * - ``<desc>:reverse``
+     - ``v[t, s]``
+     - ``<desc>Reverse``
+     - directed results
+   * - ``net(<desc>)``
+     - ``v[s, t] - v[t, s]``
+     - ``<desc>Net``
+     - directed results that are not already antisymmetric
+
+``<desc>`` holds letters and digits only. ``net()`` is refused for an antisymmetric result (``trgc``,
+any ``*tr`` contrast, ``psi``): it is a net value already, and a second difference would count the
+direction twice. Both ``:reverse`` and ``net()`` are refused for an undirected result. The checks
+read the result's sidecar. Two measures whose file labels are equal (``net(ssgc)`` and ``ssgcNet``)
+are refused; rename one.
+
+The tests
+^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 22 56
+
+   * - Written
+     - File label
+     - Meaning
+   * - ``zero:<c>``
+     - ``zero<c>``
+     - The values of condition ``c`` against zero.
+   * - ``<a>-<b>``
+     - ``<a>Minus<b>``
+     - The paired differences ``a - b``, taken after the hemisphere mean.
+
+``c``, ``a`` and ``b`` must be among ``group.conditions``, and ``a`` and ``b`` must differ.
+
+What the group level refuses
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Besides an invalid section, the run stops with exit code 2 when the configuration does not fit the
+participant output (see :doc:`usage`). Two cases are easy to hit:
+
+* a measure whose ``desc`` **no** subject has. A control result such as ``ssgctr`` exists only for
+  the methods in ``controls.time_reversal_methods`` of the participant run;
+* a participant output written with ``output.long_table = false``: the group level reads the
+  ``_edges.tsv`` tables, and such a run wrote none.
+
+The group level needs SciPy 1.15 or newer, because it uses ``wilcoxon(method="asymptotic")``,
+which SciPy added in 1.15.
 
 The default file
 ----------------
