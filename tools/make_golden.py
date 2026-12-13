@@ -254,10 +254,21 @@ GROUP_EXCLUSIONS_FILE = "exclusions.tsv"
 GROUP_EXACT_COLUMNS: tuple[str, ...] = ("n", "method")
 #: Columns the golden compares with ``np.allclose(atol=1e-8, rtol=0)``.
 GROUP_FLOAT_COLUMNS: tuple[str, ...] = ("median", "mean", "q1", "q3", "rbc", "p", "p_adj")
-#: Columns that identify a row, per kind of table.
+#: Columns that identify a row and describe the block it belongs to, per kind of table. A
+#: renamed or reordered node, measure or correction therefore shows up in the golden as a changed
+#: key, not only as moved numbers. ``band`` is not among them: it is a field of the configuration
+#: block, not a column of ``STATS_COLUMNS``, and `GROUP_SECTION` pins it.
 GROUP_KEY_COLUMNS: dict[str, tuple[str, ...]] = {
-    "stats": ("family_id", "test", "hypothesis"),
-    "matrix": ("i", "j"),
+    "stats": (
+        "family_id",
+        "measure",
+        "side",
+        "test",
+        "hypothesis",
+        "correction",
+        "exploratory",
+    ),
+    "matrix": ("i", "j", "source", "target"),
 }
 
 
@@ -283,9 +294,12 @@ def write_group_config(directory: Path) -> Path:
 
 
 def _cell(value: Any) -> Any:
-    """Return ``value`` as a JSON value: ``None`` for a missing one, otherwise int, float or str."""
+    """Return ``value`` as a JSON value: ``None`` when missing, else bool, int, float or str."""
     if value is None or (isinstance(value, float) and math.isnan(value)) or pd.isna(value):
         return None
+    # before the int branch: a Python bool is an int, and the golden should read true/false
+    if isinstance(value, np.bool_ | bool):
+        return bool(value)
     if isinstance(value, np.integer | int):
         return int(value)
     if isinstance(value, np.floating | float):

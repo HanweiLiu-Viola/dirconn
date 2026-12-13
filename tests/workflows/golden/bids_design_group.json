@@ -2,8 +2,12 @@
   "desc-directionNet_stats.tsv": [
     {
       "family_id": "directionNet/ipsi/net(ssgc)/zero:A",
+      "measure": "net(ssgc)",
+      "side": "ipsi",
       "test": "zero:A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.513768845593781,
@@ -16,8 +20,12 @@
     },
     {
       "family_id": "directionNet/ipsi/net(ssgc)/zero:A",
+      "measure": "net(ssgc)",
+      "side": "ipsi",
       "test": "zero:A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.4915806688616068,
@@ -30,8 +38,12 @@
     },
     {
       "family_id": "directionNet/ipsi/net(ssgc)/zero:B",
+      "measure": "net(ssgc)",
+      "side": "ipsi",
       "test": "zero:B",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.38742626310569367,
@@ -44,8 +56,12 @@
     },
     {
       "family_id": "directionNet/ipsi/net(ssgc)/zero:B",
+      "measure": "net(ssgc)",
+      "side": "ipsi",
       "test": "zero:B",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.34910422842966976,
@@ -60,8 +76,12 @@
   "desc-directionNetContra_stats.tsv": [
     {
       "family_id": "directionNetContra/contra/net(ssgc)/zero:A",
+      "measure": "net(ssgc)",
+      "side": "contra",
       "test": "zero:A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": -0.00035453250114382464,
@@ -74,8 +94,12 @@
     },
     {
       "family_id": "directionNetContra/contra/net(ssgc)/zero:A",
+      "measure": "net(ssgc)",
+      "side": "contra",
       "test": "zero:A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.0008854050102420602,
@@ -88,8 +112,12 @@
     },
     {
       "family_id": "directionNetContra/contra/net(ssgc)/zero:B",
+      "measure": "net(ssgc)",
+      "side": "contra",
       "test": "zero:B",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": -0.0006601583482572805,
@@ -102,8 +130,12 @@
     },
     {
       "family_id": "directionNetContra/contra/net(ssgc)/zero:B",
+      "measure": "net(ssgc)",
+      "side": "contra",
       "test": "zero:B",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.0026982046275164516,
@@ -118,8 +150,12 @@
   "desc-directionTrgc_stats.tsv": [
     {
       "family_id": "directionTrgc/ipsi/ssgctr/zero:A",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "zero:A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.9183726547046266,
@@ -132,8 +168,12 @@
     },
     {
       "family_id": "directionTrgc/ipsi/ssgctr/zero:A",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "zero:A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.8267673930021958,
@@ -146,8 +186,12 @@
     },
     {
       "family_id": "directionTrgc/ipsi/ssgctr/zero:B",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "zero:B",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.7485029951267805,
@@ -160,8 +204,12 @@
     },
     {
       "family_id": "directionTrgc/ipsi/ssgctr/zero:B",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "zero:B",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.6104200472655767,
@@ -176,8 +224,12 @@
   "desc-directionTrgcContra_stats.tsv": [
     {
       "family_id": "directionTrgcContra/contra/ssgctr/zero:A",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "zero:A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.003935597297357237,
@@ -190,8 +242,12 @@
     },
     {
       "family_id": "directionTrgcContra/contra/ssgctr/zero:A",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "zero:A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.004039498816249583,
@@ -204,8 +260,12 @@
     },
     {
       "family_id": "directionTrgcContra/contra/ssgctr/zero:B",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "zero:B",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.00047063933322708624,
@@ -218,8 +278,12 @@
     },
     {
       "family_id": "directionTrgcContra/contra/ssgctr/zero:B",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "zero:B",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.010822774312854392,
@@ -234,8 +298,12 @@
   "desc-medication_stats.tsv": [
     {
       "family_id": "medication/ipsi/ssgctr/B-A",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": -0.11423106852628379,
@@ -248,8 +316,12 @@
     },
     {
       "family_id": "medication/ipsi/ssgctr/B-A",
+      "measure": "ssgctr",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": -0.22857817309599832,
@@ -262,8 +334,12 @@
     },
     {
       "family_id": "medication/ipsi/ssgc/B-A",
+      "measure": "ssgc",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": -0.12082206316975128,
@@ -276,8 +352,12 @@
     },
     {
       "family_id": "medication/ipsi/ssgc/B-A",
+      "measure": "ssgc",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": -0.15934830152934132,
@@ -290,8 +370,12 @@
     },
     {
       "family_id": "medication/ipsi/ssgc:reverse/B-A",
+      "measure": "ssgc:reverse",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.0006872338730299378,
@@ -304,8 +388,12 @@
     },
     {
       "family_id": "medication/ipsi/ssgc:reverse/B-A",
+      "measure": "ssgc:reverse",
+      "side": "ipsi",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": false,
       "n": 6,
       "method": "exact",
       "median": 0.0013227475318968057,
@@ -320,8 +408,12 @@
   "desc-medicationContra_stats.tsv": [
     {
       "family_id": "medicationContra/contra/ssgctr/B-A",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": -0.002520740596610398,
@@ -334,8 +426,12 @@
     },
     {
       "family_id": "medicationContra/contra/ssgctr/B-A",
+      "measure": "ssgctr",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.005742023940373341,
@@ -348,8 +444,12 @@
     },
     {
       "family_id": "medicationContra/contra/ssgc/B-A",
+      "measure": "ssgc",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": -0.000563998869365836,
@@ -362,8 +462,12 @@
     },
     {
       "family_id": "medicationContra/contra/ssgc/B-A",
+      "measure": "ssgc",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.0018924003308419407,
@@ -376,8 +480,12 @@
     },
     {
       "family_id": "medicationContra/contra/ssgc:reverse/B-A",
+      "measure": "ssgc:reverse",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "M1->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": -0.0014547427587235074,
@@ -390,8 +498,12 @@
     },
     {
       "family_id": "medicationContra/contra/ssgc:reverse/B-A",
+      "measure": "ssgc:reverse",
+      "side": "contra",
       "test": "B-A",
       "hypothesis": "SMA->STN",
+      "correction": "fdr_bh",
+      "exploratory": true,
       "n": 6,
       "method": "exact",
       "median": 0.0010874002044343584,
@@ -407,6 +519,8 @@
     {
       "i": 0,
       "j": 0,
+      "source": "M1-L",
+      "target": "M1-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -420,6 +534,8 @@
     {
       "i": 0,
       "j": 1,
+      "source": "M1-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": 0.016713636100913518,
@@ -433,6 +549,8 @@
     {
       "i": 0,
       "j": 2,
+      "source": "M1-L",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": -0.12048930284393511,
@@ -446,6 +564,8 @@
     {
       "i": 0,
       "j": 3,
+      "source": "M1-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": -0.0009072127996793571,
@@ -459,6 +579,8 @@
     {
       "i": 0,
       "j": 4,
+      "source": "M1-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": 0.00713929454338926,
@@ -472,6 +594,8 @@
     {
       "i": 0,
       "j": 5,
+      "source": "M1-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": -0.0009031485918684088,
@@ -485,6 +609,8 @@
     {
       "i": 1,
       "j": 0,
+      "source": "SMA-L",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": -0.016713636100913518,
@@ -498,6 +624,8 @@
     {
       "i": 1,
       "j": 1,
+      "source": "SMA-L",
+      "target": "SMA-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -511,6 +639,8 @@
     {
       "i": 1,
       "j": 2,
+      "source": "SMA-L",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": -0.19182849810749658,
@@ -524,6 +654,8 @@
     {
       "i": 1,
       "j": 3,
+      "source": "SMA-L",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": 0.015800908391852754,
@@ -537,6 +669,8 @@
     {
       "i": 1,
       "j": 4,
+      "source": "SMA-L",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": 0.009317850444085429,
@@ -550,6 +684,8 @@
     {
       "i": 1,
       "j": 5,
+      "source": "SMA-L",
+      "target": "STN-R",
       "n": 4,
       "method": null,
       "median": null,
@@ -563,6 +699,8 @@
     {
       "i": 2,
       "j": 0,
+      "source": "STN-L",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": 0.12048930284393511,
@@ -576,6 +714,8 @@
     {
       "i": 2,
       "j": 1,
+      "source": "STN-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": 0.19182849810749658,
@@ -589,6 +729,8 @@
     {
       "i": 2,
       "j": 2,
+      "source": "STN-L",
+      "target": "STN-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -602,6 +744,8 @@
     {
       "i": 2,
       "j": 3,
+      "source": "STN-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": 0.0005013754535543639,
@@ -615,6 +759,8 @@
     {
       "i": 2,
       "j": 4,
+      "source": "STN-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.0008616167827971406,
@@ -628,6 +774,8 @@
     {
       "i": 2,
       "j": 5,
+      "source": "STN-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.0017930379037843069,
@@ -641,6 +789,8 @@
     {
       "i": 3,
       "j": 0,
+      "source": "M1-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": 0.0009072127996793571,
@@ -654,6 +804,8 @@
     {
       "i": 3,
       "j": 1,
+      "source": "M1-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.015800908391852754,
@@ -667,6 +819,8 @@
     {
       "i": 3,
       "j": 2,
+      "source": "M1-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": -0.0005013754535543639,
@@ -680,6 +834,8 @@
     {
       "i": 3,
       "j": 3,
+      "source": "M1-R",
+      "target": "M1-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -693,6 +849,8 @@
     {
       "i": 3,
       "j": 4,
+      "source": "M1-R",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": 0.005636774301510479,
@@ -706,6 +864,8 @@
     {
       "i": 3,
       "j": 5,
+      "source": "M1-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": -0.0944197714252073,
@@ -719,6 +879,8 @@
     {
       "i": 4,
       "j": 0,
+      "source": "SMA-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": -0.00713929454338926,
@@ -732,6 +894,8 @@
     {
       "i": 4,
       "j": 1,
+      "source": "SMA-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.009317850444085429,
@@ -745,6 +909,8 @@
     {
       "i": 4,
       "j": 2,
+      "source": "SMA-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.0008616167827971406,
@@ -758,6 +924,8 @@
     {
       "i": 4,
       "j": 3,
+      "source": "SMA-R",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": -0.005636774301510479,
@@ -771,6 +939,8 @@
     {
       "i": 4,
       "j": 4,
+      "source": "SMA-R",
+      "target": "SMA-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -784,6 +954,8 @@
     {
       "i": 4,
       "j": 5,
+      "source": "SMA-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": -0.37240866022302455,
@@ -797,6 +969,8 @@
     {
       "i": 5,
       "j": 0,
+      "source": "STN-R",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": 0.0009031485918684088,
@@ -810,6 +984,8 @@
     {
       "i": 5,
       "j": 1,
+      "source": "STN-R",
+      "target": "SMA-L",
       "n": 4,
       "method": null,
       "median": null,
@@ -823,6 +999,8 @@
     {
       "i": 5,
       "j": 2,
+      "source": "STN-R",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": -0.0017930379037843069,
@@ -836,6 +1014,8 @@
     {
       "i": 5,
       "j": 3,
+      "source": "STN-R",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": 0.0944197714252073,
@@ -849,6 +1029,8 @@
     {
       "i": 5,
       "j": 4,
+      "source": "STN-R",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": 0.37240866022302455,
@@ -862,6 +1044,8 @@
     {
       "i": 5,
       "j": 5,
+      "source": "STN-R",
+      "target": "STN-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -877,6 +1061,8 @@
     {
       "i": 0,
       "j": 0,
+      "source": "M1-L",
+      "target": "M1-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -890,6 +1076,8 @@
     {
       "i": 0,
       "j": 1,
+      "source": "M1-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": 0.04218957939154055,
@@ -903,6 +1091,8 @@
     {
       "i": 0,
       "j": 2,
+      "source": "M1-L",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.990337678669369,
@@ -916,6 +1106,8 @@
     {
       "i": 0,
       "j": 3,
+      "source": "M1-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": 0.004533368803361758,
@@ -929,6 +1121,8 @@
     {
       "i": 0,
       "j": 4,
+      "source": "M1-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.003008407343004866,
@@ -942,6 +1136,8 @@
     {
       "i": 0,
       "j": 5,
+      "source": "M1-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.005906116428247289,
@@ -955,6 +1151,8 @@
     {
       "i": 1,
       "j": 0,
+      "source": "SMA-L",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": -0.04218957939154055,
@@ -968,6 +1166,8 @@
     {
       "i": 1,
       "j": 1,
+      "source": "SMA-L",
+      "target": "SMA-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -981,6 +1181,8 @@
     {
       "i": 1,
       "j": 2,
+      "source": "SMA-L",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": 0.7349624281856048,
@@ -994,6 +1196,8 @@
     {
       "i": 1,
       "j": 3,
+      "source": "SMA-L",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": 0.006549633787478155,
@@ -1007,6 +1211,8 @@
     {
       "i": 1,
       "j": 4,
+      "source": "SMA-L",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": -0.0023175380119707855,
@@ -1020,6 +1226,8 @@
     {
       "i": 1,
       "j": 5,
+      "source": "SMA-L",
+      "target": "STN-R",
       "n": 4,
       "method": null,
       "median": null,
@@ -1033,6 +1241,8 @@
     {
       "i": 2,
       "j": 0,
+      "source": "STN-L",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": -0.990337678669369,
@@ -1046,6 +1256,8 @@
     {
       "i": 2,
       "j": 1,
+      "source": "STN-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.7349624281856048,
@@ -1059,6 +1271,8 @@
     {
       "i": 2,
       "j": 2,
+      "source": "STN-L",
+      "target": "STN-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -1072,6 +1286,8 @@
     {
       "i": 2,
       "j": 3,
+      "source": "STN-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": -0.0012577810024710367,
@@ -1085,6 +1301,8 @@
     {
       "i": 2,
       "j": 4,
+      "source": "STN-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.0008725313625280929,
@@ -1098,6 +1316,8 @@
     {
       "i": 2,
       "j": 5,
+      "source": "STN-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": -0.001759365586843116,
@@ -1111,6 +1331,8 @@
     {
       "i": 3,
       "j": 0,
+      "source": "M1-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": -0.004533368803361758,
@@ -1124,6 +1346,8 @@
     {
       "i": 3,
       "j": 1,
+      "source": "M1-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.006549633787478155,
@@ -1137,6 +1361,8 @@
     {
       "i": 3,
       "j": 2,
+      "source": "M1-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.0012577810024710367,
@@ -1150,6 +1376,8 @@
     {
       "i": 3,
       "j": 3,
+      "source": "M1-R",
+      "target": "M1-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -1163,6 +1391,8 @@
     {
       "i": 3,
       "j": 4,
+      "source": "M1-R",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.015015312806977087,
@@ -1176,6 +1406,8 @@
     {
       "i": 3,
       "j": 5,
+      "source": "M1-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.7828019668465326,
@@ -1189,6 +1421,8 @@
     {
       "i": 4,
       "j": 0,
+      "source": "SMA-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": 0.003008407343004866,
@@ -1202,6 +1436,8 @@
     {
       "i": 4,
       "j": 1,
+      "source": "SMA-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": 0.0023175380119707855,
@@ -1215,6 +1451,8 @@
     {
       "i": 4,
       "j": 2,
+      "source": "SMA-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.0008725313625280929,
@@ -1228,6 +1466,8 @@
     {
       "i": 4,
       "j": 3,
+      "source": "SMA-R",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": 0.015015312806977087,
@@ -1241,6 +1481,8 @@
     {
       "i": 4,
       "j": 4,
+      "source": "SMA-R",
+      "target": "SMA-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -1254,6 +1496,8 @@
     {
       "i": 4,
       "j": 5,
+      "source": "SMA-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.9827720734828949,
@@ -1267,6 +1511,8 @@
     {
       "i": 5,
       "j": 0,
+      "source": "STN-R",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": -0.005906116428247289,
@@ -1280,6 +1526,8 @@
     {
       "i": 5,
       "j": 1,
+      "source": "STN-R",
+      "target": "SMA-L",
       "n": 4,
       "method": null,
       "median": null,
@@ -1293,6 +1541,8 @@
     {
       "i": 5,
       "j": 2,
+      "source": "STN-R",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": 0.001759365586843116,
@@ -1306,6 +1556,8 @@
     {
       "i": 5,
       "j": 3,
+      "source": "STN-R",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": -0.7828019668465326,
@@ -1319,6 +1571,8 @@
     {
       "i": 5,
       "j": 4,
+      "source": "STN-R",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": -0.9827720734828949,
@@ -1332,6 +1586,8 @@
     {
       "i": 5,
       "j": 5,
+      "source": "STN-R",
+      "target": "STN-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -1347,6 +1603,8 @@
     {
       "i": 0,
       "j": 0,
+      "source": "M1-L",
+      "target": "M1-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -1360,6 +1618,8 @@
     {
       "i": 0,
       "j": 1,
+      "source": "M1-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": 0.05730573365908448,
@@ -1373,6 +1633,8 @@
     {
       "i": 0,
       "j": 2,
+      "source": "M1-L",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.8772943429814748,
@@ -1386,6 +1648,8 @@
     {
       "i": 0,
       "j": 3,
+      "source": "M1-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": 0.0025635050370718124,
@@ -1399,6 +1663,8 @@
     {
       "i": 0,
       "j": 4,
+      "source": "M1-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.004897583619699698,
@@ -1412,6 +1678,8 @@
     {
       "i": 0,
       "j": 5,
+      "source": "M1-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.0017279370887758755,
@@ -1425,6 +1693,8 @@
     {
       "i": 1,
       "j": 0,
+      "source": "SMA-L",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": -0.05730573365908448,
@@ -1438,6 +1708,8 @@
     {
       "i": 1,
       "j": 1,
+      "source": "SMA-L",
+      "target": "SMA-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -1451,6 +1723,8 @@
     {
       "i": 1,
       "j": 2,
+      "source": "SMA-L",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": 0.5953138163005971,
@@ -1464,6 +1738,8 @@
     {
       "i": 1,
       "j": 3,
+      "source": "SMA-L",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": 0.015955817266826197,
@@ -1477,6 +1753,8 @@
     {
       "i": 1,
       "j": 4,
+      "source": "SMA-L",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": 0.0033216326162869873,
@@ -1490,6 +1768,8 @@
     {
       "i": 1,
       "j": 5,
+      "source": "SMA-L",
+      "target": "STN-R",
       "n": 4,
       "method": null,
       "median": null,
@@ -1503,6 +1783,8 @@
     {
       "i": 2,
       "j": 0,
+      "source": "STN-L",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": -0.8772943429814748,
@@ -1516,6 +1798,8 @@
     {
       "i": 2,
       "j": 1,
+      "source": "STN-L",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.5953138163005971,
@@ -1529,6 +1813,8 @@
     {
       "i": 2,
       "j": 2,
+      "source": "STN-L",
+      "target": "STN-L",
       "n": 0,
       "method": null,
       "median": null,
@@ -1542,6 +1828,8 @@
     {
       "i": 2,
       "j": 3,
+      "source": "STN-L",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": -0.001620236816781041,
@@ -1555,6 +1843,8 @@
     {
       "i": 2,
       "j": 4,
+      "source": "STN-L",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.0009542076622827652,
@@ -1568,6 +1858,8 @@
     {
       "i": 2,
       "j": 5,
+      "source": "STN-L",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.0004761502219049939,
@@ -1581,6 +1873,8 @@
     {
       "i": 3,
       "j": 0,
+      "source": "M1-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": -0.0025635050370718124,
@@ -1594,6 +1888,8 @@
     {
       "i": 3,
       "j": 1,
+      "source": "M1-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.015955817266826197,
@@ -1607,6 +1903,8 @@
     {
       "i": 3,
       "j": 2,
+      "source": "M1-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.001620236816781041,
@@ -1620,6 +1918,8 @@
     {
       "i": 3,
       "j": 3,
+      "source": "M1-R",
+      "target": "M1-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -1633,6 +1933,8 @@
     {
       "i": 3,
       "j": 4,
+      "source": "M1-R",
+      "target": "SMA-R",
       "n": 6,
       "method": "exact",
       "median": -0.005068415506710112,
@@ -1646,6 +1948,8 @@
     {
       "i": 3,
       "j": 5,
+      "source": "M1-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.6721904858156484,
@@ -1659,6 +1963,8 @@
     {
       "i": 4,
       "j": 0,
+      "source": "SMA-R",
+      "target": "M1-L",
       "n": 6,
       "method": "exact",
       "median": 0.004897583619699698,
@@ -1672,6 +1978,8 @@
     {
       "i": 4,
       "j": 1,
+      "source": "SMA-R",
+      "target": "SMA-L",
       "n": 5,
       "method": "exact",
       "median": -0.0033216326162869873,
@@ -1685,6 +1993,8 @@
     {
       "i": 4,
       "j": 2,
+      "source": "SMA-R",
+      "target": "STN-L",
       "n": 6,
       "method": "exact",
       "median": 0.0009542076622827652,
@@ -1698,6 +2008,8 @@
     {
       "i": 4,
       "j": 3,
+      "source": "SMA-R",
+      "target": "M1-R",
       "n": 6,
       "method": "exact",
       "median": 0.005068415506710112,
@@ -1711,6 +2023,8 @@
     {
       "i": 4,
       "j": 4,
+      "source": "SMA-R",
+      "target": "SMA-R",
       "n": 0,
       "method": null,
       "median": null,
@@ -1724,6 +2038,8 @@
     {
       "i": 4,
       "j": 5,
+      "source": "SMA-R",
+      "target": "STN-R",
       "n": 5,
       "method": "exact",
       "median": 0.6590658596184723,
@@ -1737,6 +2053,8 @@
     {
       "i": 5,
       "j": 0,
+      "source": "STN-R",
+      "target": "M1-L",
       "n": 5,
       "method": "exact",
       "median": -0.0017279370887758755,
@@ -1750,6 +2068,8 @@
     {
       "i": 5,
       "j": 1,
+      "source": "STN-R",
+      "target": "SMA-L",
       "n": 4,
       "method": null,
       "median": null,
@@ -1763,6 +2083,8 @@
     {
       "i": 5,
       "j": 2,
+      "source": "STN-R",
+      "target": "STN-L",
       "n": 5,
       "method": "exact",
       "median": -0.0004761502219049939,
@@ -1776,6 +2098,8 @@
     {
       "i": 5,
       "j": 3,
+      "source": "STN-R",
+      "target": "M1-R",
       "n": 5,
       "method": "exact",
       "median": -0.6721904858156484,
@@ -1789,6 +2113,8 @@
     {
       "i": 5,
       "j": 4,
+      "source": "STN-R",
+      "target": "SMA-R",
       "n": 5,
       "method": "exact",
       "median": -0.6590658596184723,
@@ -1802,6 +2128,8 @@
     {
       "i": 5,
       "j": 5,
+      "source": "STN-R",
+      "target": "STN-R",
       "n": 0,
       "method": null,
       "median": null,

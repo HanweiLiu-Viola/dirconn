@@ -320,6 +320,10 @@ def generate_design(out: Path, *, force: bool = False) -> None:
         shutil.rmtree(out)
     out.mkdir(parents=True)
     _write_design_units(out)
+    # mne_bids writes this one with the platform newline; the fixture is committed with -text,
+    # so every text file of it must hold LF on every platform
+    desc = out / "derivatives" / "dirconn-roi" / "dataset_description.json"
+    desc.write_text(desc.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     description = {"Name": "dirconn paired-design fixture", "BIDSVersion": "1.9.0"}
     (out / "dataset_description.json").write_text(
         json.dumps(description, indent=4) + "\n", newline="\n"

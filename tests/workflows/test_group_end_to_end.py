@@ -24,6 +24,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from dirconn.workflows.config import load_config
+from dirconn.workflows.group_config import load_group_config
 from tests.reports._offline import assert_offline
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -204,6 +206,7 @@ def end_to_end(bids_design: Path, tmp_path_factory: pytest.TempPathFactory) -> G
         + "\n"
         + _without_family(make_golden.GROUP_SECTION, DROPPED_FAMILY),
         encoding="utf-8",
+        newline="\n",
     )
     regroup = _cli(bids, out, "group", "--config", reduced)
     files_after = (
@@ -228,6 +231,81 @@ def end_to_end(bids_design: Path, tmp_path_factory: pytest.TempPathFactory) -> G
         rerun_tasks=record["tasks"],
         digests=(first, second, third),
     )
+
+
+def test_the_golden_configuration_is_the_documented_one(tmp_path: Path):
+    """Pin what the golden was made with, so an edited configuration cannot slip through."""
+    config = make_golden.write_group_config(tmp_path)
+    cfg = load_config(config)
+    assert cfg.estimation.methods == ("ssgc",)
+    assert cfg.estimation.order == "bic"
+    assert cfg.estimation.order_max == 5
+    assert cfg.estimation.bands == {"beta": (13.0, 30.0)}
+    assert cfg.estimation.freqs is not None
+    grid = cfg.estimation.freqs
+    assert (grid.start, grid.stop, grid.step) == (4.0, 40.0, 4.0)
+    assert cfg.controls.time_reversal is True
+    assert cfg.controls.time_reversal_methods == ("ssgc",)
+    assert cfg.statistics.test == "none"
+    assert cfg.prepare.resample_hz is None
+    assert cfg.prepare.zscore is True
+    assert cfg.prepare.keep_annotations == ("rest",)
+    assert cfg.prepare.bad_annotations == ("BAD",)
+    assert cfg.prepare.reject_robust_z == 6.0
+    assert cfg.prepare.reject_pad_seconds == 0.05
+    assert cfg.design is not None
+    assert cfg.design.condition_entity == "acq"
+    assert cfg.design.conditions == ("A", "B")
+    assert cfg.design.combine_over == ("task", "run")
+    assert cfg.design.min_valid_seconds == 12
+
+    gcfg, ignored = load_group_config(config)
+    assert gcfg.conditions == ("A", "B")
+    assert str(gcfg.exclude_nodes) == make_golden.GROUP_EXCLUSIONS_FILE
+    assert gcfg.condition_order_randomised is False
+    assert [family.name for family in gcfg.family] == [
+        "directionTrgc",
+        "directionNet",
+        "medication",
+        "directionTrgcContra",
+        "directionNetContra",
+        "medicationContra",
+    ]
+    assert [list(family.measures) for family in gcfg.family] == [
+        ["ssgctr"],
+        ["net(ssgc)"],
+        ["ssgctr", "ssgc", "ssgc:reverse"],
+        ["ssgctr"],
+        ["net(ssgc)"],
+        ["ssgctr", "ssgc", "ssgc:reverse"],
+    ]
+    assert [family.hemispheres for family in gcfg.family] == ["ipsilateral"] * 3 + [
+        "contralateral"
+    ] * 3
+    assert [family.exploratory for family in gcfg.family] == [False] * 3 + [True] * 3
+    assert [list(family.tests) for family in gcfg.family] == [
+        ["zero:A", "zero:B"],
+        ["zero:A", "zero:B"],
+        ["B-A"],
+    ] * 2
+    for family in gcfg.family:
+        assert family.band == "beta"
+        assert family.correction == "fdr_bh"
+        assert list(family.sources) == ["M1", "SMA"]
+        assert list(family.targets) == ["STN"]
+    assert len(gcfg.matrix) == 1
+    matrix = gcfg.matrix[0]
+    assert matrix.name == "trgcMatrix"
+    assert matrix.measure == "ssgctr"
+    assert matrix.band == "beta"
+    assert list(matrix.nodes) == ["M1-L", "SMA-L", "STN-L", "M1-R", "SMA-R", "STN-R"]
+    assert list(matrix.tests) == ["zero:A", "zero:B", "B-A"]
+    assert matrix.correction == "fdr_bh"
+    assert matrix.exploratory is True
+    assert "estimation" in ignored
+    # the exclusions table next to it, byte for byte
+    exclusions = tmp_path / make_golden.GROUP_EXCLUSIONS_FILE
+    assert exclusions.read_bytes() == make_golden.GROUP_EXCLUSIONS.encode("utf-8")
 
 
 def test_exit_codes_and_outputs(end_to_end: GroupEndToEnd):
@@ -362,17 +440,32 @@ def test_group_golden(end_to_end: GroupEndToEnd):
     assert sorted(tables) == sorted(golden)
     for name, rows in golden.items():
         mine = tables[name]
-        assert len(mine) == len(rows), name
-        keys = make_golden.GROUP_KEY_COLUMNS["matrix" if "_matrix" in name else "stats"]
-        for column in (*keys, *make_golden.GROUP_EXACT_COLUMNS):
-            assert [row[column] for row in mine] == [row[column] for row in rows], (name, column)
-        for column in make_golden.GROUP_FLOAT_COLUMNS:
-            actual = np.array([np.nan if row[column] is None else row[column] for row in mine])
-            expected = np.array([np.nan if row[column] is None else row[column] for row in rows])
-            assert np.array_equal(np.isnan(actual), np.isnan(expected)), (name, column)
-            finite = ~np.isnan(expected)
-            assert np.allclose(actual[finite], expected[finite], atol=1e-8, rtol=0), (
-                name,
-                column,
-                float(np.max(np.abs(actual[finite] - expected[finite]), initial=0.0)),
-            )
+        columns = make_golden.GROUP_KEY_COLUMNS["matrix" if "_matrix" in name else "stats"]
+
+        def key(row: dict[str, object], columns: tuple[str, ...] = columns) -> tuple[object, ...]:
+            return tuple(row[column] for column in columns)
+
+        # the keys name the block, the measure, the test and the hypothesis (or the cell and its
+        # two nodes), so a renamed or reordered block shows up here and not only in the numbers
+        assert [key(row) for row in mine] == [key(row) for row in rows], (name, columns)
+        found = {key(row): row for row in mine}
+        assert len(found) == len(mine), name  # the keys are unique
+        for expected_row in rows:
+            actual_row = found[key(expected_row)]
+            for column in make_golden.GROUP_EXACT_COLUMNS:
+                assert actual_row[column] == expected_row[column], (
+                    name,
+                    key(expected_row),
+                    column,
+                )
+            for column in make_golden.GROUP_FLOAT_COLUMNS:
+                actual = actual_row[column]
+                expected = expected_row[column]
+                assert (actual is None) == (expected is None), (name, key(expected_row), column)
+                if expected is not None:
+                    assert np.allclose(actual, expected, atol=1e-8, rtol=0), (
+                        name,
+                        key(expected_row),
+                        column,
+                        abs(float(actual) - float(expected)),
+                    )
