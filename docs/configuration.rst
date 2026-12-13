@@ -552,13 +552,15 @@ writes are described in :doc:`outputs`.
        the path **relative to the configuration file**, with ``/`` separators: it is resolved
        against the directory of that file, and it enters the group configuration hash as written.
        An absolute path, or a Windows path with ``\``, makes the hash machine-specific. A node
-       that no result of that participant has stops the run, so a typo is never ignored.
+       that none of the participant's results has stops the run, so a typo is not ignored; only a
+       participant without any valid result cannot be checked, and its rows are kept.
    * - ``group.condition_order_randomised``
      - boolean
      - ``false``
      - Whether the order of the two conditions was randomised across subjects. It changes no
-       number; the report states the case and, when it is ``false``, adds the sentence that a
-       contrast also holds order, fatigue and time effects.
+       number. While it is ``false``, the report adds to its limitations that a contrast also
+       holds order, fatigue and time effects; with ``true`` the page says nothing about the
+       order.
    * - ``group.alpha``
      - number in (0, 1)
      - ``0.05``
@@ -676,11 +678,13 @@ A measure names one participant result by its ``desc`` entity and how to read it
    * - ``net(<desc>)``
      - ``v[s, t] - v[t, s]``
      - ``<desc>Net``
-     - directed results that are not already antisymmetric
+     - directed results that are neither antisymmetric nor tabulated as magnitudes
 
 ``<desc>`` holds letters and digits only. ``net()`` is refused for an antisymmetric result (``trgc``,
 any ``*tr`` contrast, ``psi``): it is a net value already, and a second difference would count the
-direction twice. Both ``:reverse`` and ``net()`` are refused for an undirected result. The checks
+direction twice. It is also refused when the edge values are the magnitudes of complex values
+(``ValueIsMagnitude`` in the sidecar, written for a result whose values are complex): a difference
+of two magnitudes is not a net direction. Both ``:reverse`` and ``net()`` are refused for an undirected result. The checks
 read the result's sidecar. Two measures whose file labels are equal (``net(ssgc)`` and ``ssgcNet``)
 are refused; rename one.
 
@@ -714,8 +718,8 @@ participant output (see :doc:`usage`). Two cases are easy to hit:
 * a participant output written with ``output.long_table = false``: the group level reads the
   ``_edges.tsv`` tables, and such a run wrote none.
 
-The group level needs SciPy 1.15 or newer, because it uses ``wilcoxon(method="asymptotic")``,
-which SciPy added in 1.15.
+dirconn needs SciPy 1.15 or newer (``scipy>=1.15`` in its dependencies, every install, not only a
+group run): the group level calls ``wilcoxon(method="asymptotic")``, which SciPy added in 1.15.
 
 The default file
 ----------------

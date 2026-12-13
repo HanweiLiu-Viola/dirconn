@@ -254,7 +254,7 @@ Code   Meaning
        ``crash-report-group.txt`` lies in the group run directory, and the ``group.html`` of the
        previous run stays beside the new tables. The error line is then the last line of the
        output; there is no ``group done`` line.
-2      Nothing was computed, or the run stopped before it could write its result: invalid
+2      The run did not start, or it stopped on a file system error of its own files: invalid
        arguments, configuration or ``--set`` override; the ``app`` extra missing; a file system
        error in the run's own files (dataset files, run directory, log, provenance; the message
        starts with ``the run stopped:`` or ``the group run stopped:``). At the participant level
@@ -423,10 +423,11 @@ What it needs
   run; select one with ``--session-id``.
 * The same analysis for every subject: all design records must carry the same ``AnalysisHash``,
   and every plan's conditions must be the two ``[group].conditions``.
-* Results that match their design record. A result whose ``Design.Sha256`` is no longer the digest
-  of the record (the participant level was rerun for other subjects only) is *stale*: that subject
-  is left out of the tests that need it, with the reason ``stale_result``, and the completeness
-  matrix of the report shows it.
+* Results that match their design record. A result is used only when its ``Design.File`` names the
+  record of its subject and its ``Design.Sha256`` is the digest of that record's current bytes.
+  A result that fails either check (the participant level was rerun for other subjects only) is
+  *stale*: that subject is left out of the tests that need it, with the reason ``stale_result``,
+  and the completeness matrix of the report shows it.
 
 ``BIDS_DIR`` must be given, because the BIDS App convention asks for it, but the group level
 neither reads nor validates it, and it does not check where ``OUTPUT_DIR`` lies.
@@ -505,10 +506,14 @@ these gives exit code 2, one message on stderr and no traceback:
 * no subject has a result of a measure's ``desc``. Check the spelling, and remember that a control
   result such as ``ssgctr`` or ``trgc`` exists only for the methods in
   ``controls.time_reversal_methods`` of the participant run;
-* the ``exclude_nodes`` table cannot be read, is empty, lacks one of its three columns, or names a
-  participant or a node that does not exist (a misspelt node is never ignored);
-* a measure cannot be read from a result: ``net()`` of an already antisymmetric result, a measure
-  of a matrix that is not antisymmetric, a band that no edge table has, or a damaged edge table;
+* the ``exclude_nodes`` table cannot be read, holds no bytes at all, lacks one of its three
+  columns, or names a participant that has no directory. A table with a header line and no row is
+  accepted and excludes nothing. A node is checked against the nodes of the participant's results,
+  so a misspelt node stops the run, unless that participant has no valid result at all (a skipped
+  plan, or missing and stale results only): its rows cannot be checked and are kept;
+* a measure cannot be read from a result: ``net()`` of a result that is already antisymmetric or
+  tabulated as magnitudes, a measure of a matrix that is not antisymmetric, a band that no edge
+  table has, or a damaged edge table;
 * a family with ``hemispheres = "ipsilateral"`` or ``"contralateral"`` meets a node without a
   hemisphere, or a region pair with more than one edge on one hemisphere pair;
 * ``group/`` is missing while a ``group.old-*`` directory exists (see :doc:`outputs`).
@@ -523,8 +528,9 @@ Limitations
 * The group level reads the participant results only. It does not know in which order the
   recordings of the two conditions were made. In a dataset where one condition always comes first,
   as ``MedOff`` before ``MedOn`` in ds004998, a contrast between the conditions also holds order,
-  fatigue and time effects. Set ``condition_order_randomised = true`` only when the order really
-  was randomised; the report states which case it is.
+  fatigue and time effects. The report adds that sentence to its limitations while
+  ``condition_order_randomised`` is ``false``; with ``true`` it says nothing about the order, so
+  set the flag only when the order really was randomised.
 * A time-reversed measure weakens an asymmetry that comes from noise, but it does not remove it.
   Two signal types with different signal-to-noise ratios, such as a MEG region and an LFP contact,
   can still differ.

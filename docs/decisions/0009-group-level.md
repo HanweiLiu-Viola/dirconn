@@ -69,9 +69,11 @@ and exits with code 2; nothing else is caught, so a programming error still show
 A file system error of the run's own files (`OSError`) also gives 2, as it does at the participant
 level: `group/` then holds no new result.
 
-*Consequences.* The exit code 2 means "no new result in `group/`" at both levels. The one case
-where it is imprecise, a failed provenance copy after a successful replacement, cannot be told
-apart from the others and takes 2 as well. A report that cannot be written is the only group-level
+*Consequences.* At the group level the exit code 2 means "nothing new in `group/`"; the parser's
+epilog says so for the group level only, because a participant run can hit a file system error
+after some tasks have finished, and those keep their results. The one group-level case where 2 is
+imprecise, a failed provenance copy after a successful replacement, cannot be told apart from the
+others and takes 2 as well. A report that cannot be written is the only group-level
 failure with exit code 1: the tables are there, only the page is missing.
 
 ### Two configuration mistakes are refused instead of reported per subject
@@ -103,8 +105,10 @@ file label of the same shape: `<desc>`, `<desc>Reverse`, `<desc>Net`, and `zero<
 in its correction family or give two correction families one identifier.
 
 *Consequences.* The names of the reproduction configuration differ from those of the design
-(`directionTrgc` instead of `direction_trgc`), with the same meaning. Every output of the group
-level is a valid BIDS derivative name, and `family_id` keeps the readable form
+(`directionTrgc` instead of `direction_trgc`), with the same meaning. Every label in an output name
+is a BIDS label, so no name carries `:`, `(`, `)` or `-`; the names themselves are not full BIDS
+derivative names, because `desc-<matrix>_<test>_matrix.tsv` puts the test label between the `desc`
+entity and the suffix without an entity key of its own. `family_id` keeps the readable form
 (`<family>/<side>/<measure>/<test>`) inside the tables.
 
 ### `exclude_nodes` is kept as written
@@ -157,12 +161,16 @@ the only complete copy.
 
 ## Rulings that shaped the result
 
-- **The report identifies the run by the provenance copy.** `group.html` takes `alpha`, the block
-  order and one limitation sentence from the configuration of the run that wrote `group/`. It finds
-  that run by the `provenance.json` copy that is byte-identical to `group/provenance.json`. Without
-  such a copy it may use another run's configuration only when that configuration has the
-  `GroupConfigHash` of `group/provenance.json`, and the footer of the page says which run it came
-  from; otherwise the report is refused.
+- **The report identifies the run by the provenance copy, and has one error for a configuration it
+  cannot trust.** `group.html` takes `alpha`, the block order and one limitation sentence from the
+  configuration of the run that wrote `group/`. It finds that run by the `provenance.json` copy
+  that is byte-identical to `group/provenance.json`. Without such a copy it searches every run
+  directory that kept a `group_config.toml`, newest first, and uses the first one whose
+  `GroupConfigHash` is the hash `group/provenance.json` records; the footer of the page names the
+  run directory the configuration came from either way. When no run kept a configuration, or none
+  of the copies has that hash, the report raises `GroupReportError` instead of drawing another
+  run's `alpha` and stars. One error type covers both: the configuration of this `group/` cannot
+  be found, or does not match.
 - **A matrix needs an antisymmetric measure.** Only the cells `i < j` are tested; `i > j` mirrors
   them. A measure that is not antisymmetric in the result sidecar stops the run instead of
   producing a panel whose lower triangle does not describe the data.

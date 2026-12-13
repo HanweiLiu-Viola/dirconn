@@ -99,7 +99,7 @@ Each ends on what its result does and does not show.
 
 ## Command line
 
-`dirconn-bids` runs the pipeline on a BIDS dataset (BIDS App convention, participant level): it reads
+`dirconn-bids` runs the pipeline on a BIDS dataset (BIDS App convention). At the participant level it reads
 the region-level series of every recording, estimates, tests and controls directed connectivity as a
 TOML file configures it, and writes a derivatives dataset to `OUTPUT_DIR/dirconn`. Runs can be
 repeated and resumed; every run records its provenance. For each subject it also writes a
@@ -107,14 +107,22 @@ self-contained report page, `sub-XX.html`, with the diagnostics, figures, tests 
 methods text with references in `logs/CITATION.*`; `--reports-only` rebuilds them without computing
 anything.
 
+The group level tests the participant results of a paired design (`[design]`, two conditions per
+subject) across subjects: one value per subject and hypothesis, a Wilcoxon signed-rank test, a
+correction within each family, the tables of `OUTPUT_DIR/dirconn/group` and the report page
+`group.html`. It reads the output dataset only, and the `[group]` section of the same TOML file
+configures it.
+
 ```bash
 pip install "dirconn[app]"
 dirconn-bids /data/bids /data/out participant --participant-label 01 --config my_config.toml
+dirconn-bids /data/bids /data/out group --config my_config.toml
 ```
 
 Options, configuration fields and output files are described in the
-[documentation](https://hanweiliu-viola.github.io/dirconn/usage.html) (`docs/usage.rst`,
-`docs/configuration.rst`, `docs/outputs.rst`, and `docs/report.rst` for the report).
+[documentation](https://hanweiliu-viola.github.io/dirconn/usage.html) (`docs/usage.rst`, with the
+section "The group level", `docs/configuration.rst`, `docs/outputs.rst`, and `docs/report.rst` for
+the report).
 
 ## Reproducible Docker environment
 

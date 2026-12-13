@@ -529,13 +529,20 @@ file. Its seven sections are summary, completeness, family results, paired value
 methods and limitations. ``alpha`` of the ``[group]`` section drives the stars and the counts of
 significant tests only.
 
-The page needs the configuration of the run that wrote ``group/``, which it takes from the
-``logs/group-run-*`` directory whose ``provenance.json`` copy is byte-identical to
-``group/provenance.json``. If that directory is gone, the report is refused
-(:class:`~dirconn.reports.group.GroupReportError`) unless another run kept a configuration with
-the same ``GroupConfigHash``; the footer of the page then says which run the configuration came
-from. The configuration decides ``alpha``, the stars, the order of the blocks and one sentence of
-the limitations, so a configuration of another run would put wrong numbers on the page.
+The page needs the configuration of the run that wrote ``group/``. It looks through the
+``logs/group-run-*`` directories that kept a ``group_config.toml``, newest first, and takes the
+first one whose ``provenance.json`` copy is byte-identical to ``group/provenance.json``: that run
+wrote ``group/``. If no directory holds such a copy, it takes the newest ``group_config.toml``
+whose ``GroupConfigHash`` is the hash that ``group/provenance.json`` records, and goes on to the
+next one when a copy does not match or cannot be read. The footer of the page always says which
+run directory the configuration came from, and whether its ``provenance.json`` copy matched.
+
+If no run kept a ``group_config.toml``, or none of them has the recorded hash, the report is
+refused: :class:`~dirconn.reports.group.GroupReportError`, with the recorded hash, the hashes that
+were found, and the advice to keep the run directory of the run that wrote ``group/`` or to run
+the group level again. The command then exits with code 1 and leaves the tables in place. The
+configuration decides ``alpha``, the stars, the order of the blocks and one sentence of the
+limitations, so a configuration of another run would put wrong numbers on the page.
 
 Numbers
 ~~~~~~~

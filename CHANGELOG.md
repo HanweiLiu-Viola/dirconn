@@ -35,14 +35,19 @@ All notable changes to dirconn are listed here. The format follows
   written with `output.long_table = false` stop the run with exit code 2.
 - The group report `group.html`: one self-contained page (inline CSS and SVG, no script, no
   external resource except DOI links) with seven sections (summary, completeness, family results,
-  paired values, matrices, methods, limitations). It is built from the files of `group/` and
-  computes no statistic; `alpha` drives the stars and the counts only. It needs the
-  `logs/group-run-*` directory of the run that wrote `group/` and refuses a configuration that
-  belongs to another run (`dirconn.reports.group.GroupReportError`).
+  paired values, matrices, methods, limitations), written by
+  `dirconn.reports.group.build_group_report`. It is built from the files of `group/` and computes
+  no statistic; `alpha` drives the stars and the counts only. It needs the `logs/group-run-*`
+  directory of the run that wrote `group/` and refuses a configuration that belongs to another run
+  (`dirconn.reports.group.GroupReportError`). Its figures are the new
+  `dirconn.reports.figures.paired_svg` (the two conditions of one hypothesis, one line per
+  subject, with `paired_points`) and `median_matrix_svg` (the median of a matrix panel as a
+  source-by-target heat map, with a star on every cell below `alpha`).
 - `dirconn.stats.signed_rank`: `signed_rank_test` (the Wilcoxon signed-rank test with pinned
   parameters, the rank-biserial correlation and the descriptive statistics; `exact` without zeros,
-  ties and more than 50 values, else `asymptotic`; fewer than five values gives a count only) and
-  `adjust` (Benjamini-Hochberg, Holm, Bonferroni or none over one family).
+  ties and more than 50 values, else `asymptotic`; fewer than five values gives a count only)
+  returning a `SignedRankResult`, and `adjust` (Benjamini-Hochberg, Holm, Bonferroni or none over
+  one family).
 - `dirconn.workflows.measures`, `group_config`, `group_inputs`, `group_stats` and `group`: the
   measure grammar, the `[group]` model (`load_group_config`, `group_config_hash`,
   `exclude_nodes_path`), the input collection (`collect_group_inputs`), the statistics
@@ -50,7 +55,7 @@ All notable changes to dirconn are listed here. The format follows
   `read_exclusions`) and `run_group`.
 - A synthetic paired-design BIDS dataset, `tests/fixtures/bids_design`, written by
   `tools/make_bids_fixture.py --design`, and an end-to-end test of the group level against a
-  golden file.
+  golden file; `tools/make_golden.py --level group` writes that golden file.
 - Graph analysis, `dirconn.graph` (`pip install dirconn[graph]`): a `Graph` from a `Connectivity`
   result (`Graph.from_connectivity`, explicit conversion rules) or from a matrix file
   (`dirconn.io.connectome.read_connectome`, for example the CSV of MRtrix3 `tck2connectome`);

@@ -10,6 +10,11 @@ recording, and it never changes a result: the report is built from the derivativ
 on disk and computes no connectivity. :doc:`auto_tutorials/plot_18_bids_app_report` reads one report
 step by step; the design is recorded in :doc:`decisions/0004-report-spec`.
 
+This page describes the participant report. A group run writes a second page,
+``OUTPUT_DIR/dirconn/group.html``, under the same rules (one self-contained file, built from the
+files on disk, computes no statistic): see section "Group results" of :doc:`outputs` and
+:doc:`decisions/0009-group-level`.
+
 When it is written
 ------------------
 
