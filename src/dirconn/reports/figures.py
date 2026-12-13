@@ -46,6 +46,8 @@ __all__ = [
 
 _RC: dict[Any, Any] = {"svg.hashsalt": "dirconn", "svg.fonttype": "none"}
 _MAX_COLUMNS = 3
+#: A paired plot with more subjects than this gets no legend (it would cover the lines).
+_MAX_LEGEND = 10
 _RASTER_DPI = 100
 _SVG_START = re.compile(r"<svg\b")
 _MISSING_GLYPH = r"Glyph \d+ .* missing from font"
@@ -113,6 +115,16 @@ def _band_rows(edges: pd.DataFrame, band: str) -> pd.DataFrame:
     return edges.loc[edges["band"].astype(str) == band]
 
 
+def _signed_limit(masked: Any) -> float:
+    """Half range of a diverging colour scale: the largest magnitude drawn, never zero.
+
+    The scale of a signed value is symmetric around zero (ADR 0005), so one number sets both
+    limits. Every figure of a signed value takes it from here.
+    """
+    limit = float(np.abs(masked).max()) if masked.count() else 1.0
+    return limit if limit > 0 else 1.0
+
+
 def band_matrix_svg(
     edges: pd.DataFrame,
     band: str,
@@ -171,8 +183,7 @@ def band_matrix_svg(
         ax = fig.add_subplot()
         masked = np.ma.masked_invalid(values)
         if diverging:
-            limit = float(np.abs(masked).max()) if masked.count() else 1.0
-            limit = limit if limit > 0 else 1.0
+            limit = _signed_limit(masked)
             mesh = ax.imshow(masked, cmap="RdBu_r", vmin=-limit, vmax=limit, aspect="equal")
         else:
             mesh = ax.imshow(masked, cmap="viridis", aspect="equal")
@@ -493,7 +504,8 @@ def paired_svg(values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str
     """Draw the two conditions of one hypothesis, one line per subject.
 
     A subject is drawn only when it has a finite value in both conditions. A subject that was left
-    out of the test (no row, or no finite value) is not drawn.
+    out of the test (no row, or no finite value) is not drawn. The y limits come from the drawn
+    values, so the line at zero never squeezes them; up to ten subjects get a legend.
 
     Parameters
     ----------
@@ -526,15 +538,25 @@ def paired_svg(values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str
     ]
     if not drawn:
         return ""
-    with _figure(figsize=(3.4, 3.4)) as fig:
+    points = [value for _, low, high in drawn for value in (low, high)]
+    low, high = min(points), max(points)
+    margin = 0.05 * (high - low) if high > low else max(0.05 * abs(high), 0.5)
+    with _figure(figsize=(4.0, 3.6)) as fig:
         ax = fig.add_subplot()
-        for subject, low, high in drawn:
-            ax.plot([0.0, 1.0], [low, high], marker="o", markersize=4, linewidth=1.0, label=subject)
+        for subject, start, end in drawn:
+            ax.plot(
+                [0.0, 1.0], [start, end], marker="o", markersize=4, linewidth=1.0, label=subject
+            )
+        # The limits come from the drawn values first, so the zero line cannot squeeze them; it is
+        # then outside the axes when every value is far from zero.
+        ax.set_ylim(low - margin, high + margin)
         ax.axhline(0.0, color="0.3", linewidth=0.8)
         ax.set_xticks([0.0, 1.0], labels=[first, second])
         ax.set_xlim(-0.3, 1.3)
         ax.set_ylabel("value")
         ax.set_title(f"{hypothesis} ({len(drawn)} subjects)")
+        if len(drawn) <= _MAX_LEGEND:
+            ax.legend(fontsize="small", ncols=2)
         return svg_of(fig)
 
 
@@ -581,8 +603,7 @@ def median_matrix_svg(panel: pd.DataFrame, nodes: Sequence[str], alpha: float, t
     with _figure(figsize=(side, side * 0.85)) as fig:
         ax = fig.add_subplot()
         masked = np.ma.masked_invalid(medians)
-        limit = float(np.abs(masked).max()) if masked.count() else 1.0
-        limit = limit if limit > 0 else 1.0
+        limit = _signed_limit(masked)
         mesh = ax.imshow(masked, cmap="RdBu_r", vmin=-limit, vmax=limit, aspect="equal")
         ax.set_xticks(range(n), labels=names, rotation=45, ha="right")
         ax.set_yticks(range(n), labels=names)
@@ -590,6 +611,6 @@ def median_matrix_svg(panel: pd.DataFrame, nodes: Sequence[str], alpha: float, t
         ax.set_ylabel("source")
         ax.set_title(title)
         for i, j in stars:
-            ax.text(j, i, "*", ha="center", va="center", color="black", fontsize=14)
+            ax.text(j, i, "*", ha="center", va="center", color="white", fontsize=14)
         fig.colorbar(mesh, ax=ax, label="median over subjects")
         return svg_of(fig)

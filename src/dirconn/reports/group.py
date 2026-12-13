@@ -28,9 +28,14 @@ from markupsafe import Markup
 from dirconn.io.derivatives import _exact_float_parsing
 from dirconn.reports.assemble import MAX_OPEN_ROWS, _css, _environment, _Page, _version, _write
 from dirconn.reports.boilerplate import Boilerplate, reference_entries
-from dirconn.workflows.group_config import GroupConfig, load_group_config, parse_test
+from dirconn.workflows.group_config import (
+    GroupConfig,
+    group_config_hash,
+    load_group_config,
+    parse_test,
+)
 
-__all__ = ["REPORT_FILE", "build_group_report"]
+__all__ = ["REPORT_FILE", "GroupReportError", "build_group_report"]
 
 #: Name of the page below the derivatives root.
 REPORT_FILE = "group.html"
@@ -94,6 +99,31 @@ _ORDER_SENTENCE = (
     "The order of the two conditions was not randomised. A contrast between them also holds "
     "order, fatigue and time effects."
 )
+#: The fixed reasons a subject can be left out of a test (plan R4), explained for the page.
+_REASON_CODES = (
+    ("ok", "The result is there and matches the design record."),
+    ("missing_result", "The participant level wrote no result for this condition and measure."),
+    (
+        "stale_result",
+        "The result does not match its design record any more: the participant level was rerun "
+        "for other subjects only.",
+    ),
+    ("design_skipped", "The participant level skipped every plan of the subject."),
+    ("no_edge", "No node pair of the hypothesis has a value for this subject."),
+    (
+        "excluded_node",
+        "Every node pair of the hypothesis touches a node of the exclude_nodes table.",
+    ),
+    (
+        "hemisphere_mismatch",
+        "The two conditions do not have the same available node pairs, so the paired difference "
+        "would mix different pairs.",
+    ),
+)
+
+
+class GroupReportError(ValueError):
+    """The files of ``group/`` and the configuration of the run do not belong together."""
 
 
 # --------------------------------------------------------------------------------------------
@@ -140,24 +170,65 @@ def _read_table(path: Path) -> pd.DataFrame:
     )
 
 
-def _run_configuration(root: Path, provenance: bytes) -> Path:
-    """Return the ``group_config.toml`` of the run that wrote ``group/``.
+def _configuration(root: Path, record: bytes, expected: str) -> tuple[GroupConfig, str, bool]:
+    """Return the configuration of the run that wrote ``group/``, its run and whether it matched.
 
-    The run is found by its copy of ``provenance.json``; without a match, the newest run
-    directory that holds a configuration copy is used.
+    The run is the one whose copy of ``provenance.json`` is byte-identical to
+    ``group/provenance.json``. Without such a copy, the newest run directory is used, but only
+    when its configuration has the hash that ``group/provenance.json`` records (Ruling 21): a
+    configuration of another run would put a wrong ``alpha``, wrong stars and wrong limits on the
+    page.
+
+    Parameters
+    ----------
+    root : pathlib.Path
+        Dataset root.
+    record : bytes
+        The bytes of ``group/provenance.json``.
+    expected : str
+        Its ``GroupConfigHash``.
+
+    Returns
+    -------
+    GroupConfig
+        The configuration of the run.
+    str
+        Name of the run directory the configuration was read from.
+    bool
+        Whether that run's ``provenance.json`` copy matched ``group/provenance.json``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no run directory below ``logs/`` holds a configuration copy.
+    GroupReportError
+        If no copy matches and the newest configuration has another hash.
     """
     runs = sorted((root / _LOGS_DIR).glob(_RUN_GLOB), reverse=True)
     with_config = [run for run in runs if (run / CONFIG_COPY).is_file()]
     for run in with_config:
         copy = run / PROVENANCE_FILE
-        if copy.is_file() and copy.read_bytes() == provenance:
-            return run / CONFIG_COPY
-    if with_config:
-        return with_config[0] / CONFIG_COPY
-    raise FileNotFoundError(
-        f"no {_LOGS_DIR}/{_RUN_GLOB}/{CONFIG_COPY} below {root}; the report needs the "
-        "configuration of the run that wrote group/. Run the group level again."
-    )
+        if copy.is_file() and copy.read_bytes() == record:
+            cfg, _ = load_group_config(run / CONFIG_COPY)
+            return cfg, run.name, True
+    if not with_config:
+        raise FileNotFoundError(
+            f"no {_LOGS_DIR}/{_RUN_GLOB}/{CONFIG_COPY} below {root}; the report needs the "
+            "configuration of the run that wrote group/. Run the group level again."
+        )
+    newest = with_config[0]
+    cfg, _ = load_group_config(newest / CONFIG_COPY)
+    found = group_config_hash(cfg)
+    if found != expected:
+        raise GroupReportError(
+            f"no run directory below {root / _LOGS_DIR} holds a copy of "
+            f"{Path(GROUP_DIR) / PROVENANCE_FILE} as written, and the newest configuration "
+            f"({newest.name}/{CONFIG_COPY}) has the hash {found}, while "
+            f"{Path(GROUP_DIR) / PROVENANCE_FILE} records {expected}. The report would show "
+            "another run's alpha, stars and limits. Keep the run directory of the run that wrote "
+            f"{GROUP_DIR}/, or run the group level again."
+        )
+    return cfg, newest.name, False
 
 
 # --------------------------------------------------------------------------------------------
@@ -267,12 +338,27 @@ def _excluded(provenance: Mapping[str, Any]) -> list[dict[str, str]]:
     ]
 
 
-def _families(group_dir: Path, cfg: GroupConfig, alpha: float) -> list[dict[str, Any]]:
-    """One entry per family block, in configuration order; a block without a table is skipped."""
+def _node_exclusions(provenance: Mapping[str, Any]) -> _Table | None:
+    """Return the ``exclude_nodes`` rows the run used; ``None`` when there are none."""
+    rows = [
+        [str(entry["Participant"]), str(entry["Node"]), str(entry["Reason"])]
+        for entry in provenance["Excluded"]["Nodes"]
+    ]
+    if not rows:
+        return None
+    columns = ["subject", "node", "reason"]
+    return _Table(columns, rows, len(rows), len(rows) > MAX_OPEN_ROWS)
+
+
+def _families(
+    group_dir: Path, cfg: GroupConfig, alpha: float, missing: list[str]
+) -> list[dict[str, Any]]:
+    """One entry per family block, in configuration order; a missing table is reported."""
     out: list[dict[str, Any]] = []
     for family in cfg.family:
         path = group_dir / f"desc-{family.name}_stats.tsv"
         if not path.is_file():
+            missing.append(path.name)
             continue
         frame = _read_table(path)
         columns = [name for name in frame.columns if name not in _STATS_DROP]
@@ -294,7 +380,9 @@ def _families(group_dir: Path, cfg: GroupConfig, alpha: float) -> list[dict[str,
     return out
 
 
-def _paired_plots(group_dir: Path, cfg: GroupConfig, page: _Page) -> list[_Figure]:
+def _paired_plots(
+    group_dir: Path, cfg: GroupConfig, page: _Page, missing: list[str]
+) -> list[_Figure]:
     """One paired plot per family, measure and hypothesis, in configuration order."""
     from dirconn.reports.figures import paired_svg
 
@@ -302,6 +390,7 @@ def _paired_plots(group_dir: Path, cfg: GroupConfig, page: _Page) -> list[_Figur
     for family in cfg.family:
         path = group_dir / f"desc-{family.name}_values.tsv"
         if not path.is_file():
+            missing.append(path.name)
             continue
         values = _read_table(path)
         for measure in family.measures:
@@ -334,7 +423,9 @@ def _nodes(panel: pd.DataFrame) -> list[str]:
     return [names[index] for index in sorted(names)]
 
 
-def _matrix_panels(group_dir: Path, cfg: GroupConfig, alpha: float, page: _Page) -> list[_Figure]:
+def _matrix_panels(
+    group_dir: Path, cfg: GroupConfig, alpha: float, page: _Page, missing: list[str]
+) -> list[_Figure]:
     """One median matrix per matrix block and test, in configuration order."""
     from dirconn.reports.figures import median_matrix_svg
 
@@ -344,6 +435,7 @@ def _matrix_panels(group_dir: Path, cfg: GroupConfig, alpha: float, page: _Page)
             spec = parse_test(text, cfg.conditions)
             path = group_dir / f"desc-{matrix.name}_{spec.label}_matrix.tsv"
             if not path.is_file():
+                missing.append(path.name)
                 continue
             panel = _read_table(path)
             title = f"{matrix.name}, {text}"
@@ -390,9 +482,12 @@ def _methods(cfg: GroupConfig, alpha: float) -> dict[str, Any]:
     wilcoxon = cites.cite(_WILCOXON)
     kerby = cites.cite(_KERBY)
     names = {"holm": "Holm", "bonferroni": "Bonferroni", "none": "none"}
-    # Benjamini-Hochberg is cited only when a block uses it.
+    # Benjamini-Hochberg is cited only when a block uses it. A correction this module does not
+    # know yet is named as the configuration writes it.
     used = ", ".join(
-        f"Benjamini-Hochberg {cites.cite(_BH)}" if correction == "fdr_bh" else names[correction]
+        f"Benjamini-Hochberg {cites.cite(_BH)}"
+        if correction == "fdr_bh"
+        else names.get(correction, correction)
         for correction in corrections
     )
     paragraphs = [
@@ -430,14 +525,18 @@ def _limitations(cfg: GroupConfig) -> list[str]:
 # page
 
 
-def _render(root: Path, provenance: Mapping[str, Any], cfg: GroupConfig) -> str:
+def _render(
+    root: Path, provenance: Mapping[str, Any], cfg: GroupConfig, source: tuple[str, bool]
+) -> str:
     group_dir = root / GROUP_DIR
     alpha = cfg.alpha
     page = _Page()
-    plots = _paired_plots(group_dir, cfg, page)
-    matrices = _matrix_panels(group_dir, cfg, alpha, page)
-    families = _families(group_dir, cfg, alpha)
+    missing: list[str] = []
+    plots = _paired_plots(group_dir, cfg, page, missing)
+    matrices = _matrix_panels(group_dir, cfg, alpha, page, missing)
+    families = _families(group_dir, cfg, alpha, missing)
     tested = sum(int(entry["tested"]) for entry in families) + sum(f.tested for f in matrices)
+    run, matched = source
     return (
         _environment()
         .get_template(REPORT_FILE)
@@ -447,13 +546,18 @@ def _render(root: Path, provenance: Mapping[str, Any], cfg: GroupConfig) -> str:
             n_subjects=len(_subject_labels(provenance)),
             counts=_counts(provenance, cfg.conditions),
             excluded=_excluded(provenance),
+            excluded_nodes=_node_exclusions(provenance),
+            reason_codes=[{"code": code, "text": text} for code, text in _REASON_CODES],
             completeness=_completeness(provenance, cfg.conditions),
             families=families,
+            missing=sorted(set(missing)),
             no_tests=tested == 0,
             plots=plots,
             matrices=matrices,
             methods=_methods(cfg, alpha),
             limitations=_limitations(cfg),
+            configuration=f"{_LOGS_DIR}/{run}/{CONFIG_COPY}",
+            configuration_matched=matched,
             version=_version(),
             generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
@@ -481,7 +585,10 @@ def build_group_report(root: Path) -> Path:
     Raises
     ------
     FileNotFoundError
-        If ``group/provenance.json`` or the configuration copy of the run is missing.
+        If ``group/provenance.json`` is missing, or no run directory below ``logs/`` holds a
+        configuration copy.
+    GroupReportError
+        If the only configuration left belongs to another run (Ruling 21).
     ValueError
         If the configuration copy is not a valid ``[group]`` section
         (`dirconn.workflows.group_config.GroupConfigError`), or a group table cannot be read.
@@ -489,8 +596,8 @@ def build_group_report(root: Path) -> Path:
     root = Path(root)
     record = (root / GROUP_DIR / PROVENANCE_FILE).read_bytes()
     provenance = json.loads(record.decode("utf-8"))
-    cfg, _ = load_group_config(_run_configuration(root, record))
-    text = _render(root, provenance, cfg)
+    cfg, run, matched = _configuration(root, record, str(provenance.get("GroupConfigHash") or ""))
+    text = _render(root, provenance, cfg, (run, matched))
     target = root / REPORT_FILE
     _write(target, text)
     return target
