@@ -174,8 +174,8 @@ def _configuration(root: Path, record: bytes, expected: str) -> tuple[GroupConfi
     """Return the configuration of the run that wrote ``group/``, its run and whether it matched.
 
     The run is the one whose copy of ``provenance.json`` is byte-identical to
-    ``group/provenance.json``. Without such a copy, the newest run directory is used, but only
-    when its configuration has the hash that ``group/provenance.json`` records (Ruling 21): a
+    ``group/provenance.json``. Without such a copy, the newest run directory whose configuration
+    has the hash that ``group/provenance.json`` records is used (Rulings 21 and 26): a
     configuration of another run would put a wrong ``alpha``, wrong stars and wrong limits on the
     page.
 
@@ -199,11 +199,12 @@ def _configuration(root: Path, record: bytes, expected: str) -> tuple[GroupConfi
 
     Raises
     ------
-    FileNotFoundError
-        If no run directory below ``logs/`` holds a configuration copy.
     GroupReportError
-        If no copy matches and the newest configuration has another hash.
+        If no run directory below ``logs/`` holds a configuration copy, or no copy has the
+        recorded hash (Ruling 26: one error for "the configuration of this ``group/`` cannot be
+        found or does not match").
     """
+    written = Path(GROUP_DIR) / PROVENANCE_FILE
     runs = sorted((root / _LOGS_DIR).glob(_RUN_GLOB), reverse=True)
     with_config = [run for run in runs if (run / CONFIG_COPY).is_file()]
     for run in with_config:
@@ -212,23 +213,33 @@ def _configuration(root: Path, record: bytes, expected: str) -> tuple[GroupConfi
             cfg, _ = load_group_config(run / CONFIG_COPY)
             return cfg, run.name, True
     if not with_config:
-        raise FileNotFoundError(
-            f"no {_LOGS_DIR}/{_RUN_GLOB}/{CONFIG_COPY} below {root}; the report needs the "
-            "configuration of the run that wrote group/. Run the group level again."
-        )
-    newest = with_config[0]
-    cfg, _ = load_group_config(newest / CONFIG_COPY)
-    found = group_config_hash(cfg)
-    if found != expected:
         raise GroupReportError(
-            f"no run directory below {root / _LOGS_DIR} holds a copy of "
-            f"{Path(GROUP_DIR) / PROVENANCE_FILE} as written, and the newest configuration "
-            f"({newest.name}/{CONFIG_COPY}) has the hash {found}, while "
-            f"{Path(GROUP_DIR) / PROVENANCE_FILE} records {expected}. The report would show "
-            "another run's alpha, stars and limits. Keep the run directory of the run that wrote "
-            f"{GROUP_DIR}/, or run the group level again."
+            f"no {_LOGS_DIR}/{_RUN_GLOB}/{CONFIG_COPY} below {root}; the report needs the "
+            f"configuration of the run that wrote {GROUP_DIR}/, which decides alpha, the stars, "
+            "the order of the blocks and one sentence of the limitations. Keep the run directory "
+            f"of that run, or run the group level again. {written} records the configuration "
+            f"hash {expected}."
         )
-    return cfg, newest.name, False
+    # No copy of the record is left, so every run is a candidate: take the newest configuration
+    # that has the recorded hash (Ruling 26). A copy that cannot be read is named in the refusal.
+    seen: list[str] = []
+    for run in with_config:
+        try:
+            cfg, _ = load_group_config(run / CONFIG_COPY)
+        except (OSError, ValueError) as error:
+            seen.append(f"{run.name}: unreadable ({type(error).__name__})")
+            continue
+        found = group_config_hash(cfg)
+        if found == expected:
+            return cfg, run.name, False
+        seen.append(f"{run.name}: {found}")
+    raise GroupReportError(
+        f"no run directory below {root / _LOGS_DIR} holds a copy of {written} as written, and no "
+        f"{CONFIG_COPY} there has the hash {written} records ({expected}); found "
+        + ", ".join(seen)
+        + ". The report would show another run's alpha, stars and limits. Keep the run directory "
+        f"of the run that wrote {GROUP_DIR}/, or run the group level again."
+    )
 
 
 # --------------------------------------------------------------------------------------------
@@ -384,7 +395,7 @@ def _paired_plots(
     group_dir: Path, cfg: GroupConfig, page: _Page, missing: list[str]
 ) -> list[_Figure]:
     """One paired plot per family, measure and hypothesis, in configuration order."""
-    from dirconn.reports.figures import paired_svg
+    from dirconn.reports.figures import paired_points, paired_svg
 
     figures: list[_Figure] = []
     for family in cfg.family:
@@ -399,6 +410,18 @@ def _paired_plots(
                 svg = page.svg(paired_svg(rows, hypothesis, cfg.conditions))
                 if svg is None:
                     continue
+                points = [
+                    value
+                    for _, low, high in paired_points(rows, hypothesis, cfg.conditions)
+                    for value in (low, high)
+                ]
+                # M13: the y limits come from the drawn values, so zero can be off the figure.
+                zero = (
+                    "The line at zero is inside the drawn range."
+                    if points and min(points) <= 0.0 <= max(points)
+                    else "Every drawn value is on one side of zero, so the line at zero is "
+                    "outside the figure; read the tick labels."
+                )
                 figures.append(
                     _Figure(
                         id=f"paired-{family.name}-{len(figures)}",
@@ -408,7 +431,7 @@ def _paired_plots(
                             f"Pooled value of each subject in {cfg.conditions[0]} and "
                             f"{cfg.conditions[1]}, band {family.band}, {family.hemispheres} "
                             "node pairs. A subject without a value in both conditions is not "
-                            "drawn."
+                            f"drawn. {zero}"
                         ),
                     )
                 )
@@ -585,10 +608,11 @@ def build_group_report(root: Path) -> Path:
     Raises
     ------
     FileNotFoundError
-        If ``group/provenance.json`` is missing, or no run directory below ``logs/`` holds a
-        configuration copy.
+        If ``group/provenance.json`` is missing.
     GroupReportError
-        If the only configuration left belongs to another run (Ruling 21).
+        If the configuration of the run that wrote ``group/`` cannot be found: no run directory
+        below ``logs/`` holds a configuration copy, or every copy belongs to another
+        configuration (Rulings 21 and 26).
     ValueError
         If the configuration copy is not a valid ``[group]`` section
         (`dirconn.workflows.group_config.GroupConfigError`), or a group table cannot be read.

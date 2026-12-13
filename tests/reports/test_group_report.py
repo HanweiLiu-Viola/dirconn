@@ -253,6 +253,35 @@ def test_one_figure_per_hypothesis_and_per_panel(report: tuple[Path, str]) -> No
     assert _count_svg(text) == 4
 
 
+def test_the_caption_says_where_the_zero_line_is(report: tuple[Path, str]) -> None:
+    """M13: the reference of a ``zero:<c>`` test is zero, so the caption locates that line."""
+    _, text = report
+    section = text.split(">Paired values</h2>", 1)[1].split("</section>", 1)[0]
+    captions = re.findall(r'<p class="caption">(.*?)</p>', section, flags=re.S)
+    assert len(captions) == 2
+    # Every subject of this fixture is on one side of zero (the offset of `_values`).
+    for caption in captions:
+        assert "the line at zero is outside the figure" in caption
+        assert "read the tick labels" in caption
+
+
+def test_the_caption_says_when_zero_is_inside_the_range(tmp_path: Path, monkeypatch: Any) -> None:
+    """The other branch of M13: a hypothesis whose values straddle zero."""
+    from dirconn.reports import figures as figures_module
+
+    root = _run(tmp_path)
+    real = figures_module.paired_points
+
+    def straddle(values: Any, hypothesis: str, conditions: Any) -> Any:
+        """The same subjects, one value below and one above zero."""
+        return [(s, -abs(a), abs(b)) for s, a, b in real(values, hypothesis, conditions)]
+
+    monkeypatch.setattr(figures_module, "paired_points", straddle)
+    text = build_group_report(root).read_text(encoding="utf-8")
+    assert "The line at zero is inside the drawn range." in text
+    assert "outside the figure" not in text
+
+
 def test_methods_cite_the_test_and_the_correction(report: tuple[Path, str]) -> None:
     _, text = report
     section = text.split(">Methods</h2>", 1)[1].split("</section>", 1)[0]
@@ -314,6 +343,38 @@ def test_a_configuration_of_another_run_is_refused(tmp_path: Path) -> None:
     assert not (root / "group.html").exists()
 
 
+def test_an_older_run_with_the_matching_configuration_is_used(tmp_path: Path) -> None:
+    """Ruling 26: the hash is looked for in every run, not only in the newest one."""
+    root = _run(tmp_path)  # run 1 writes group/, alpha 0.05
+    (first,) = _matching_runs(root)
+    (first / "provenance.json").unlink()  # its copy of the record is gone, its config stays
+    # A newer run with another configuration, which must not be used. It writes group/ again, so
+    # put the old record back afterwards: group/ and run 1 belong together.
+    record = (root / "group" / "provenance.json").read_bytes()
+    _run_group(root.parent, _config(tmp_path / "second.toml", alpha=0.5, randomised=True))
+    (root / "group" / "provenance.json").write_bytes(record)
+    for run in _matching_runs(root):  # the newer run's copy of its own record
+        (run / "provenance.json").unlink()
+
+    text = build_group_report(root).read_text(encoding="utf-8")
+    assert f"logs/{first.name}/group_config.toml" in text
+    assert "alpha = 0.05" in text
+    assert ORDER_SENTENCE in text
+
+
+def test_without_a_configuration_copy_the_report_is_refused(tmp_path: Path) -> None:
+    """Ruling 26: a missing configuration raises ``GroupReportError``, not ``FileNotFoundError``."""
+    root = _run(tmp_path)
+    for run in (root / "logs").glob("group-run-*"):
+        (run / "group_config.toml").unlink()
+    with pytest.raises(GroupReportError) as error:
+        build_group_report(root)
+    message = str(error.value).replace("\\", "/")
+    assert "group_config.toml" in message
+    assert "run the group level again" in message
+    assert not (root / "group.html").exists()
+
+
 def test_a_changed_provenance_copy_still_names_its_run(tmp_path: Path) -> None:
     """No byte-identical copy, but the configuration has the recorded hash: it may be used."""
     root = _run(tmp_path)
@@ -345,9 +406,31 @@ def test_node_exclusions_are_shown(tmp_path: Path) -> None:
     assert "exclude_nodes" in section
     assert "<td>STN-L</td><td>noisy</td>" in section.replace("\n", "")
     assert "<td>STN-R</td><td>noisy</td>" in section.replace("\n", "")
-    # The reason of the test and its explanation are both there (M5).
+    # The reason of the test is in the table of the subjects left out.
     assert "excluded_node" in section
-    assert "exclude_nodes table" in section
+
+
+def test_the_reason_codes_are_explained(report: tuple[Path, str]) -> None:
+    """M12: the explanation list itself, not text that the other tables also hold."""
+    _, text = report
+    section = text.split(">Summary</h2>", 1)[1].split("</section>", 1)[0]
+    assert "What the reason codes mean" in section
+    rows = re.findall(r"<li><code>([a-z_]+)</code> — ([^<]+)</li>", section)
+    assert [code for code, _ in rows] == [
+        "ok",
+        "missing_result",
+        "stale_result",
+        "design_skipped",
+        "no_edge",
+        "excluded_node",
+        "hemisphere_mismatch",
+    ]
+    for code, sentence in rows:
+        assert len(sentence.split()) >= 5, code
+    explained = dict(rows)
+    assert "design record" in explained["stale_result"]
+    assert "exclude_nodes" in explained["excluded_node"]
+    assert "same available node pairs" in explained["hemisphere_mismatch"]
 
 
 def test_summary_says_when_no_test_has_a_p_value(tmp_path: Path) -> None:

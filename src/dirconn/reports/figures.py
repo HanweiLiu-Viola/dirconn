@@ -36,6 +36,7 @@ __all__ = [
     "median_matrix_svg",
     "net_direction_svg",
     "order_curve_svg",
+    "paired_points",
     "paired_svg",
     "psd_svg",
     "pvalue_hist_svg",
@@ -500,6 +501,44 @@ def _number(value: Any) -> float:
     return number
 
 
+def paired_points(
+    values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str]
+) -> list[tuple[str, float, float]]:
+    """Return the subjects `paired_svg` draws, with their two values, sorted by subject.
+
+    A subject is in the list only when it has a finite value in both conditions.
+
+    Parameters
+    ----------
+    values : pandas.DataFrame
+        Pooled subject values with the columns ``participant_id``, ``condition``, ``hypothesis``
+        and ``value``, as in ``group/desc-<family>_values.tsv``.
+    hypothesis : str
+        The hypothesis key.
+    conditions : tuple of (str, str)
+        The two conditions of the design, in display order.
+
+    Returns
+    -------
+    list of tuple of (str, float, float)
+        ``(subject, value of the first condition, value of the second condition)``.
+    """
+    first, second = str(conditions[0]), str(conditions[1])
+    rows = values.loc[values["hypothesis"].astype(str) == str(hypothesis)]
+    pairs: dict[str, dict[str, float]] = {}
+    for subject, condition, value in zip(
+        rows["participant_id"], rows["condition"], rows["value"], strict=False
+    ):
+        number = _number(value)
+        if math.isfinite(number):
+            pairs.setdefault(str(subject), {})[str(condition)] = number
+    return [
+        (subject, by_condition[first], by_condition[second])
+        for subject, by_condition in sorted(pairs.items())
+        if first in by_condition and second in by_condition
+    ]
+
+
 def paired_svg(values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str]) -> str:
     """Draw the two conditions of one hypothesis, one line per subject.
 
@@ -523,19 +562,7 @@ def paired_svg(values: pd.DataFrame, hypothesis: str, conditions: tuple[str, str
         SVG text, or ``""`` when no subject has a finite value in both conditions.
     """
     first, second = str(conditions[0]), str(conditions[1])
-    rows = values.loc[values["hypothesis"].astype(str) == str(hypothesis)]
-    pairs: dict[str, dict[str, float]] = {}
-    for subject, condition, value in zip(
-        rows["participant_id"], rows["condition"], rows["value"], strict=False
-    ):
-        number = _number(value)
-        if math.isfinite(number):
-            pairs.setdefault(str(subject), {})[str(condition)] = number
-    drawn = [
-        (subject, by_condition[first], by_condition[second])
-        for subject, by_condition in sorted(pairs.items())
-        if first in by_condition and second in by_condition
-    ]
+    drawn = paired_points(values, hypothesis, conditions)
     if not drawn:
         return ""
     points = [value for _, low, high in drawn for value in (low, high)]
