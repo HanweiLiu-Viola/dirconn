@@ -1,0 +1,7 @@
+name	type	units	region	hemisphere	atlas	node_kind
+M1-L	MISC	n/a	M1	lh	DK	cortical
+SMA-L	MISC	n/a	SMA	lh	DK	cortical
+STN-L	MISC	n/a	STN	lh	n/a	direct
+M1-R	MISC	n/a	M1	rh	DK	cortical
+SMA-R	MISC	n/a	SMA	rh	DK	cortical
+STN-R	MISC	n/a	STN	rh	n/a	direct
