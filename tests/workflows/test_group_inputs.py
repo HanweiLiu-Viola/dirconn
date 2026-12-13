@@ -126,13 +126,40 @@ def test_desc_that_no_subject_has_is_refused(tmp_path):
         }
 
 
-def test_long_table_off_is_refused(tmp_path):
-    root = _two_subjects(tmp_path)
+def _long_table_off(root: Path) -> None:
+    """Store ``output.long_table = false`` in the dataset's ``dirconn.toml``."""
     cfg = load_config(root / CONFIG_FILE)
     output = cfg.output.model_copy(update={"long_table": False})
     dump_config(cfg.model_copy(update={"output": output}), root / CONFIG_FILE)
-    with pytest.raises(GroupInputError, match="long_table"):
+
+
+def test_long_table_off_in_the_stored_config_is_not_refused(tmp_path):
+    # Ruling 31: the participant level writes dirconn.toml on the first run only, so a dataset
+    # first run with long_table = false and rerun with true holds that stale setting while the
+    # _edges.tsv are there. The edge tables decide, not the file.
+    root = _two_subjects(tmp_path)
+    _long_table_off(root)
+
+    inputs = collect_group_inputs(root, group_config(), DESCS)
+    assert [s.participant for s in inputs.subjects] == ["01", "02"]
+    assert set(inputs.subjects[0].results) == KEYS
+
+
+@pytest.mark.parametrize("long_table", [True, False])
+def test_results_without_an_edge_table_are_refused(tmp_path, long_table):
+    # No _edges.tsv at all (what long_table = false writes): the desc check refuses the run, and
+    # the stored setting only adds the hint (Ruling 31).
+    root = _two_subjects(tmp_path)
+    for path in root.rglob("*_edges.tsv"):
+        path.unlink()
+    if not long_table:
+        _long_table_off(root)
+
+    with pytest.raises(GroupInputError, match="edge table") as caught:
         collect_group_inputs(root, group_config(), DESCS)
+    message = str(caught.value)
+    assert "['ssgc', 'ssgctr']" in message
+    assert ("long_table" in message) is (not long_table)
 
 
 def test_skipped_plan_is_kept_with_its_reason(tmp_path):

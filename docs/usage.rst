@@ -495,17 +495,21 @@ What makes it stop
 The group level computes nothing when the output it reads does not fit the configuration. Each of
 these gives exit code 2, one message on stderr and no traceback:
 
-* ``OUTPUT_DIR/dirconn`` has no ``dirconn.toml``, or that file sets
-  ``output.long_table = false``;
+* ``OUTPUT_DIR/dirconn`` has no ``dirconn.toml``, or that file cannot be read;
 * the dataset holds no design record, or none is left by ``--participant-label`` and
   ``--session-id``;
 * the design records carry different ``AnalysisHash`` values, a plan's conditions differ from
   ``[group].conditions``, or a subject has more than one plan that is not skipped;
 * two result sidecars answer the same plan, condition and measure. Do not keep copies of results
   below ``sub-XX/``: a second ``*_conn.json`` for one plan, condition and estimator stops the run;
-* no subject has a result of a measure's ``desc``. Check the spelling, and remember that a control
-  result such as ``ssgctr`` or ``trgc`` exists only for the methods in
-  ``controls.time_reversal_methods`` of the participant run;
+* no subject has a result of a measure's ``desc`` with an ``_edges.tsv`` next to it. Check the
+  spelling, and remember that a control result such as ``ssgctr`` or ``trgc`` exists only for the
+  methods in ``controls.time_reversal_methods`` of the participant run. A participant run with
+  ``output.long_table = false`` writes no ``_edges.tsv`` at all, and the message says so when the
+  stored ``dirconn.toml`` has that setting;
+* a region of a family's ``sources`` or ``targets`` is in no result, in the family's band. A
+  region that only *some* subjects have is kept: those subjects are left out of its hypothesis
+  with the reason ``no_edge``;
 * the ``exclude_nodes`` table cannot be read, holds no bytes at all, lacks one of its three
   columns, or names a participant that has no directory. A table with a header line and no row is
   accepted and excludes nothing. A node is checked against the nodes of the participant's results,

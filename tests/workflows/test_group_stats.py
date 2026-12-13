@@ -458,13 +458,55 @@ def test_region_values_refuse_a_band_that_is_not_in_the_table():
 
 
 def test_regions_follow_the_configuration_order():
-    meta = {**META, "SMA-L": ("SMA", "lh")}
-    nodes = ("SMA-L", *ALL)
-    table = _table(_rows("sub-01", "MedOff", nodes, EDGES, meta=meta))
+    # PFC is in sub-02's result only: the hypothesis stays, and sub-01 gets no_edge for it.
+    meta = {**META, "SMA-L": ("SMA", "lh"), "PFC-L": ("PFC", "lh")}
+    table = _table(
+        _rows("sub-01", "MedOff", ("SMA-L", *ALL), EDGES, meta=meta),
+        _rows("sub-02", "MedOff", ("SMA-L", "PFC-L", *ALL), EDGES, meta=meta),
+    )
     values = region_values(table, _family("ipsilateral", sources=["M1", "SMA", "PFC"]))
 
-    assert list(values["hypothesis"]) == ["M1->STN", "SMA->STN", "PFC->STN"]
-    assert list(values["reason"].isna()) == [True, True, False]
+    sub01 = values.loc[values["participant_id"].eq("sub-01")]
+    assert list(sub01["hypothesis"]) == ["M1->STN", "SMA->STN", "PFC->STN"]
+    assert list(sub01["reason"].isna()) == [True, True, False]
+    assert sub01.loc[sub01["hypothesis"].eq("PFC->STN"), "reason"].item() == "no_edge"
+    sub02 = values.loc[values["participant_id"].eq("sub-02")]
+    assert list(sub02["reason"].isna()) == [True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("fields", "match"),
+    [
+        ({"sources": ["M1x"]}, r"sources region\(s\) \['M1x'\]"),
+        ({"sources": ["M1", "SMAx"]}, r"sources region\(s\) \['SMAx'\]"),
+        ({"targets": ["STNx"]}, r"targets region\(s\) \['STNx'\]"),
+    ],
+)
+def test_a_region_that_no_subject_has_is_refused(fields, match):
+    # Ruling 32: it would otherwise give one hypothesis with n = 0 and exit code 0.
+    table = _two_subjects()
+    with pytest.raises(GroupInputError, match=match) as caught:
+        region_values(table, _family("ipsilateral", **fields))
+    message = str(caught.value)
+    assert "its regions: M1, STN" in message
+    assert "NodeRegions" in message
+
+
+def test_a_region_of_another_band_is_refused():
+    # The regions are checked in the family's band, not in the whole table.
+    table = _table(
+        _rows("sub-01", "MedOff", ALL, EDGES),
+        _rows(
+            "sub-01",
+            "MedOff",
+            ("M1-L", "SMA-L"),
+            {},
+            meta={**META, "SMA-L": ("SMA", "lh")},
+            band="alpha",
+        ),
+    )
+    with pytest.raises(GroupInputError, match=r"sources region\(s\) \['SMA'\]"):
+        region_values(table, _family("ipsilateral", sources=["SMA"]))
 
 
 def test_test_vector_needs_a_known_hypothesis():
@@ -1387,3 +1429,51 @@ def test_matrix_problem_reason_is_condition_a_first(tmp_path):
         {"sub-02": "stale_result"},
         {"sub-02": "missing_result"},
     ]
+
+
+def _damage(path: Path, how: str) -> None:
+    """Make an ``_edges.tsv`` damaged the way a half-written participant output is."""
+    if how == "empty":
+        path.write_bytes(b"")
+        return
+    table = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    table.drop(columns=["band"]).to_csv(path, sep="\t", index=False, lineterminator="\n")
+
+
+@pytest.mark.parametrize("how", ["empty", "no_band_column"])
+def test_a_damaged_edge_table_is_refused_for_a_family(tmp_path, how):
+    # Ruling 27: the edge table is read inside the guard, so this is exit code 2, not a traceback.
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    edges = result_files(root, "01", "MedOff", "ssgctr").edges
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    _damage(edges, how)
+
+    with pytest.raises(GroupInputError, match="edge table") as caught:
+        subject_table(inputs, parse_measure("ssgctr"), read_exclusions(None, inputs))
+    message = str(caught.value)
+    assert edges.name in message
+    assert ("'band' column" if how == "no_band_column" else "cannot read") in message
+
+
+@pytest.mark.parametrize("how", ["empty", "no_band_column"])
+def test_a_damaged_edge_table_is_refused_for_a_matrix(tmp_path, how):
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    edges = result_files(root, "02", "MedOn", "ssgctr").edges
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    _damage(edges, how)
+
+    with pytest.raises(GroupInputError, match="edge table") as caught:
+        matrix_panels(inputs, _matrix(nodes="all"), read_exclusions(None, inputs))
+    assert edges.name in str(caught.value)
+
+
+def test_an_edge_table_without_the_value_column_is_refused(tmp_path):
+    # measures.py reads the columns with [], so a missing one is a KeyError: also a data error.
+    root = make_group_output(tmp_path / "out", subjects={"01": SubjectSpec(), "02": SubjectSpec()})
+    edges = result_files(root, "01", "MedOff", "ssgctr").edges
+    inputs = collect_group_inputs(root, group_config(), ["ssgctr"])
+    table = pd.read_csv(edges, sep="\t", dtype=str, keep_default_na=False)
+    table.drop(columns=["value"]).to_csv(edges, sep="\t", index=False, lineterminator="\n")
+
+    with pytest.raises(GroupInputError, match="value"):
+        subject_table(inputs, parse_measure("ssgctr"), read_exclusions(None, inputs))

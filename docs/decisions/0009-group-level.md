@@ -76,17 +76,22 @@ imprecise, a failed provenance copy after a successful replacement, cannot be to
 others and takes 2 as well. A report that cannot be written is the only group-level
 failure with exit code 1: the tables are there, only the page is missing.
 
-### Two configuration mistakes are refused instead of reported per subject
+### A name that no result has is refused instead of reported per subject
 
 *Context.* A measure is a `desc` entity. A misspelt one, and a measure whose participant result was
 never written (a control such as `ssgctr` exists only for the methods in
 `controls.time_reversal_methods`), would give `missing_result` for every subject, no test and the
 exit code 0. The same holds for an output dataset written with `output.long_table = false`, which
-has no `_edges.tsv` at all.
+has no `_edges.tsv` at all, and for a misspelt region in a family's `sources` or `targets`, which
+would give one hypothesis with `n = 0` and every statistic missing.
 
-*Decision.* Both stop the run with exit code 2. A measure that *some* subjects have stays a
-per-subject `missing_result`; only a measure that *no* subject has is a configuration error. The
-same rule covers a node of `exclude_nodes` or of a matrix that no result has.
+*Decision.* Each of them stops the run with exit code 2. A name that *some* subjects have stays a
+per-subject `missing_result` or `no_edge`; only a name that *no* subject has is a configuration
+error. The names checked this way are the measure's `desc`, a region of `sources` or `targets`, a
+band, and a node of `exclude_nodes` or of a matrix. The `desc` check asks for a result *with* an
+`_edges.tsv`, which covers the `output.long_table = false` output: the dataset's stored
+`dirconn.toml` is the first participant run's configuration and may name another setting than the
+run that wrote the results, so it only adds a sentence to the message and never decides.
 
 *Consequences.* A silent empty result is not possible. The cost is that a dataset in which one
 measure was never computed cannot be analysed for the other measures until the configuration drops

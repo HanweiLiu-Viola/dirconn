@@ -711,12 +711,14 @@ What the group level refuses
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Besides an invalid section, the run stops with exit code 2 when the configuration does not fit the
-participant output (see :doc:`usage`). Two cases are easy to hit:
+participant output (see :doc:`usage`). Three cases are easy to hit:
 
 * a measure whose ``desc`` **no** subject has. A control result such as ``ssgctr`` exists only for
   the methods in ``controls.time_reversal_methods`` of the participant run;
 * a participant output written with ``output.long_table = false``: the group level reads the
-  ``_edges.tsv`` tables, and such a run wrote none.
+  ``_edges.tsv`` tables, and such a run wrote none;
+* a region in a family's ``sources`` or ``targets`` that **no** subject has. The regions are the
+  ``NodeRegions`` of the result sidecars, which come from ``[nodes]`` of the participant run.
 
 dirconn needs SciPy 1.15 or newer (``scipy>=1.15`` in its dependencies, every install, not only a
 group run): the group level calls ``wilcoxon(method="asymptotic")``, which SciPy added in 1.15.

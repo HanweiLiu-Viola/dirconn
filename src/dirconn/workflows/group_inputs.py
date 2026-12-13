@@ -9,7 +9,8 @@ only when its ``Design.Sha256`` is the digest of the record's current bytes and 
 earlier run is *stale* and is reported, not used.
 
 The reasons a subject's value is left out start here, with the fixed words of the group level:
-``design_skipped: <the plan's Skipped text>``, ``missing_result`` and ``stale_result``.
+`DESIGN_SKIPPED` (with the plan's ``Skipped`` text), `MISSING_RESULT` and `STALE_RESULT`. The
+whole vocabulary is `dirconn.workflows.group_stats.REASON_WORDS`.
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ from dirconn.workflows.group_config import GroupConfig
 from dirconn.workflows.participant import CONFIG_FILE, design_record_path
 
 __all__ = [
+    "DESIGN_SKIPPED",
+    "MISSING_RESULT",
+    "STALE_RESULT",
     "GroupInputError",
     "GroupInputs",
     "ResultRef",
@@ -35,6 +39,13 @@ __all__ = [
 
 _SIDECAR_SUFFIX = "_conn.json"
 _EDGES_SUFFIX = "_edges.tsv"
+
+#: Reason of a subject whose plans the design skipped; the plan's text follows a colon.
+DESIGN_SKIPPED = "design_skipped"
+#: Reason of a ``(condition, desc)`` without a result.
+MISSING_RESULT = "missing_result"
+#: Reason of a result that does not match its design record any more.
+STALE_RESULT = "stale_result"
 
 
 class GroupInputError(ValueError):
@@ -89,12 +100,12 @@ class SubjectInputs:
     analysis_hash : str
         The record's ``AnalysisHash``.
     skipped : str or None
-        ``"design_skipped: " + <the plan's Skipped text>`` when the subject has only skipped
+        `DESIGN_SKIPPED`, a colon and the plan's ``Skipped`` text when the subject has only skipped
         plans; ``results`` and ``problems`` are empty then. ``None`` otherwise.
     results : dict of (str, str) to ResultRef
         The valid results, keyed ``(condition, desc)``.
     problems : dict of (str, str) to str
-        Why a ``(condition, desc)`` has no result: ``"missing_result"`` or ``"stale_result"``.
+        Why a ``(condition, desc)`` has no result: `MISSING_RESULT` or `STALE_RESULT`.
     """
 
     participant: str
@@ -220,7 +231,12 @@ def _subject_results(
     conditions: Sequence[str],
     descs: Sequence[str],
 ) -> tuple[dict[tuple[str, str], ResultRef], dict[tuple[str, str], str], set[str]]:
-    """Return the results, the problems and the descs with a matching sidecar (stale or not)."""
+    """Return the results, the problems, and the descs with an edge table (stale or not).
+
+    A desc counts as present when a sidecar of the plan and condition has an ``_edges.tsv``
+    next to it, stale or not: the group level reads that table, so an output written with
+    ``output.long_table = false`` leaves every desc absent (Ruling 31).
+    """
     record_file = record.path.relative_to(root).as_posix()
     sidecars = _sidecars(root, record.participant)
     results: dict[tuple[str, str], ResultRef] = {}
@@ -237,17 +253,19 @@ def _subject_results(
                     f"{desc}: {names}. Keep one and move the others out of the output directory."
                 )
             if not hits:
-                problems[key] = "missing_result"
+                problems[key] = MISSING_RESULT
                 continue
             ((sidecar, meta),) = hits
-            seen.add(desc)
+            edges = sidecar.with_name(sidecar.name[: -len(_SIDECAR_SUFFIX)] + _EDGES_SUFFIX)
+            has_edges = edges.is_file()
+            if has_edges:
+                seen.add(desc)
             design = meta["Design"]
             if design.get("Sha256") != record.sha256 or design.get("File") != record_file:
-                problems[key] = "stale_result"
+                problems[key] = STALE_RESULT
                 continue
-            edges = sidecar.with_name(sidecar.name[: -len(_SIDECAR_SUFFIX)] + _EDGES_SUFFIX)
-            if not edges.is_file():
-                problems[key] = "missing_result"
+            if not has_edges:
+                problems[key] = MISSING_RESULT
                 continue
             task_key = meta.get("TaskKey")
             results[key] = ResultRef(
@@ -300,10 +318,11 @@ def collect_group_inputs(
         ``AnalysisHash``; if a subject has more than one plan that is not skipped (several
         sessions or data types); if the conditions of a plan differ from ``gcfg.conditions``;
         if a plan, condition and desc have more than one result sidecar, or a sidecar cannot be
-        read; if ``dirconn.toml`` cannot be read or sets ``output.long_table = false`` (no
-        ``_edges.tsv`` was written); if a desc has no result sidecar, current or stale, in any
-        subject whose plan is not skipped (a misspelt measure, or a control that
-        ``controls.time_reversal_methods`` does not compute).
+        read; if ``dirconn.toml`` cannot be read; if a desc has no result with an
+        ``_edges.tsv``, current or stale, in any subject whose plan is not skipped (a misspelt
+        measure, a control that ``controls.time_reversal_methods`` does not compute, or a
+        participant run with ``output.long_table = false``, which the message names when the
+        stored ``dirconn.toml`` has that setting).
 
     Notes
     -----
@@ -313,9 +332,13 @@ def collect_group_inputs(
     ``Label``, whose ``Design.Condition`` is the condition and whose ``Estimator`` is the desc.
     The result is ``"stale_result"`` unless ``Design.Sha256`` is the digest of the record's bytes
     and ``Design.File`` is the record's path relative to ``root``; it is ``"missing_result"``
-    when there is no such sidecar or no ``_edges.tsv`` next to it. A desc that only some subjects
+    when there is no such sidecar or no ``_edges.tsv`` next to it (a stale result stays
+    ``"stale_result"`` even without that table). A desc that only some subjects
     lack stays ``"missing_result"`` for them; the check that some subject has it is skipped when
-    every subject's plans are skipped. NetCDF files are never read.
+    every subject's plans are skipped. The stored ``dirconn.toml`` is read for its
+    ``output.long_table`` only to explain that refusal: the participant level writes that file on
+    the first run alone, so a later run with another setting leaves it unchanged. NetCDF files are
+    never read.
     """
     root = Path(root)
     if not (root / CONFIG_FILE).is_file():
@@ -327,12 +350,6 @@ def collect_group_inputs(
         long_table = load_config(root / CONFIG_FILE).output.long_table
     except (OSError, ValueError) as exc:
         raise GroupInputError(f"cannot read {root / CONFIG_FILE}: {exc}") from None
-    if not long_table:
-        raise GroupInputError(
-            f"{root / CONFIG_FILE} sets output.long_table = false, so the participant run wrote "
-            "no _edges.tsv; the group level reads them. Rerun the participant level with "
-            "output.long_table = true."
-        )
     located = _find_records(root)
     if not located:
         raise GroupInputError(
@@ -410,7 +427,7 @@ def collect_group_inputs(
             )
             seen |= present
         else:
-            skipped, results, problems = f"design_skipped: {plan['Skipped']}", {}, {}
+            skipped, results, problems = f"{DESIGN_SKIPPED}: {plan['Skipped']}", {}, {}
         subjects.append(
             SubjectInputs(
                 participant=participant,
@@ -426,10 +443,20 @@ def collect_group_inputs(
         )
     absent = [desc for desc in unique_descs if desc not in seen]
     if absent and any(s.skipped is None for s in subjects):
+        # The stored dirconn.toml is the first run's configuration (the participant level writes
+        # it once), so output.long_table explains this refusal but never causes it (Ruling 31).
+        hint = (
+            ""
+            if long_table
+            else f" {root / CONFIG_FILE} sets output.long_table = false: a participant run with "
+            "that setting writes no _edges.tsv. Rerun the participant level with "
+            "output.long_table = true."
+        )
         raise GroupInputError(
-            f"no subject has a result of desc(s) {absent} (no *_conn.json with that Estimator "
-            "for the subjects' plans). Check the spelling of the [group] measures; a control "
-            "result (for example ssgctr, trgc) exists only for the methods in "
-            "controls.time_reversal_methods of the participant configuration."
+            f"no subject has a result of desc(s) {absent} with an edge table (no *_conn.json "
+            "with that Estimator, and an _edges.tsv next to it, for the subjects' plans). Check "
+            "the spelling of the [group] measures; a control result (for example ssgctr, trgc) "
+            "exists only for the methods in controls.time_reversal_methods of the participant "
+            f"configuration.{hint}"
         )
     return GroupInputs(root=root, analysis_hash=hashes[0], subjects=tuple(subjects))

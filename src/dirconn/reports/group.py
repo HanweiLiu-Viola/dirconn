@@ -99,7 +99,11 @@ _ORDER_SENTENCE = (
     "The order of the two conditions was not randomised. A contrast between them also holds "
     "order, fatigue and time effects."
 )
-#: The fixed reasons a subject can be left out of a test (plan R4), explained for the page.
+# The fixed reasons a subject can be left out of a test (plan R4), explained for the page. The
+# words are repeated here: `dirconn.workflows.group_stats.REASON_WORDS` holds the same list, but
+# importing that module would pull `dirconn.workflows.participant` and, through it,
+# `dirconn.simulation` into `dirconn.reports`, which the import contracts forbid.
+# `tests/reports/test_group_report.py::test_the_reason_codes_match_the_workflow` pins the two.
 _REASON_CODES = (
     ("ok", "The result is there and matches the design record."),
     ("missing_result", "The participant level wrote no result for this condition and measure."),

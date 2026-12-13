@@ -54,10 +54,12 @@ correction = "fdr_bh"
 exploratory = false
 """
 
+# The measure of the matrix is in no family (the default family measure is ssgctr), so the
+# subject table of net(ssgc) exists only because run_group collects the matrix measures too.
 MATRIX = """
 [[group.matrix]]
 name = "trgcMatrix"
-measure = "ssgctr"
+measure = "net(ssgc)"
 band = "beta"
 nodes = "all"
 tests = ["zero:MedOff", "MedOn-MedOff"]
@@ -177,6 +179,8 @@ def test_outputs_and_provenance(tmp_path):
     assert summary.n_subjects == N_SUBJECTS
     assert {p.name for p in summary.group_dir.iterdir()} == {
         "desc-ssgctr_subjects.tsv",
+        # The matrix measure net(ssgc) is in no family; its subject table is written all the same.
+        "desc-ssgcNet_subjects.tsv",
         "desc-direction_stats.tsv",
         "desc-direction_values.tsv",
         "desc-trgcMatrix_zeroMedOff_matrix.tsv",
@@ -186,13 +190,15 @@ def test_outputs_and_provenance(tmp_path):
     prov = json.loads((summary.group_dir / "provenance.json").read_text(encoding="utf-8"))
     assert set(prov) == PROVENANCE_KEYS
 
-    # Every result of every subject and condition; paths relative to root; digests of the bytes.
-    assert len(prov["Inputs"]) == N_SUBJECTS * len(CONDITIONS)
+    # Every result of every subject, condition and desc; relative paths; digests of the bytes.
+    # Two descs: ssgctr of the family and ssgc of the matrix measure net(ssgc).
+    assert len(prov["Inputs"]) == N_SUBJECTS * len(CONDITIONS) * 2
+    assert {entry["Desc"] for entry in prov["Inputs"]} == {"ssgc", "ssgctr"}
     for entry in prov["Inputs"]:
         assert set(entry) >= {"Sidecar", "Sha256", "Edges", "EdgesSha256", "TaskKey"}
         assert entry["Sha256"] == _sha256(root / entry["Sidecar"])
         assert entry["EdgesSha256"] == _sha256(root / entry["Edges"])
-        assert entry["TaskKey"].endswith(f":{entry['Condition']}:ssgctr")
+        assert entry["TaskKey"].endswith(f":{entry['Condition']}:{entry['Desc']}")
         assert entry["Session"] is None
         _assert_relative_posix(entry["Sidecar"], entry["Edges"])
     assert len(prov["DesignRecords"]) == N_SUBJECTS
@@ -305,7 +311,8 @@ def test_tsv_round_trip(tmp_path):
 
     # The same tables in memory, from the same inputs.
     gcfg, _ = load_group_config(config)
-    inputs = collect_group_inputs(root, gcfg, ["ssgctr"])
+    # Both descs: ssgctr of the family, and ssgc for the matrix measure net(ssgc).
+    inputs = collect_group_inputs(root, gcfg, ["ssgctr", "ssgc"])
     exclusions = read_exclusions(None, inputs)
     table = subject_table(inputs, parse_measure("ssgctr"), exclusions)
     family = gcfg.family[0]

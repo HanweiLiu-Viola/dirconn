@@ -54,7 +54,15 @@ import pandas as pd
 from dirconn.io.derivatives import read_edges
 from dirconn.stats.signed_rank import SignedRankResult, adjust, signed_rank_test
 from dirconn.workflows.group_config import FamilyConfig, MatrixConfig, TestSpec, parse_test
-from dirconn.workflows.group_inputs import GroupInputError, GroupInputs, ResultRef, SubjectInputs
+from dirconn.workflows.group_inputs import (
+    DESIGN_SKIPPED,
+    MISSING_RESULT,
+    STALE_RESULT,
+    GroupInputError,
+    GroupInputs,
+    ResultRef,
+    SubjectInputs,
+)
 from dirconn.workflows.measures import (
     Measure,
     check_measure,
@@ -66,6 +74,7 @@ from dirconn.workflows.measures import (
 __all__ = [
     "EXCLUSION_COLUMNS",
     "MATRIX_COLUMNS",
+    "REASON_WORDS",
     "STATS_COLUMNS",
     "SUBJECT_COLUMNS",
     "VALUE_COLUMNS",
@@ -156,9 +165,22 @@ MATRIX_COLUMNS: tuple[str, ...] = (
     "rbc",
 )
 
+#: Reason of a hypothesis whose only available node pairs touch an excluded node.
 EXCLUDED_NODE = "excluded_node"
+#: Reason of a hypothesis without an available node pair.
 NO_EDGE = "no_edge"
+#: Reason of a paired test whose two conditions have different available node pairs.
 HEMISPHERE_MISMATCH = "hemisphere_mismatch"
+#: Every reason a subject can be left out of a test (plan R4), in the order of the report's
+#: explanation list. `DESIGN_SKIPPED` carries the plan's text after a colon.
+REASON_WORDS: tuple[str, ...] = (
+    MISSING_RESULT,
+    STALE_RESULT,
+    DESIGN_SKIPPED,
+    NO_EDGE,
+    EXCLUDED_NODE,
+    HEMISPHERE_MISMATCH,
+)
 
 #: The two lateral `dirconn.data.channels.ChannelMeta` hemispheres; ``"mid"`` and ``None`` are
 #: neither.
@@ -254,6 +276,43 @@ def read_exclusions(path: Path | None, inputs: GroupInputs) -> pd.DataFrame:
     return table.loc[keep].reset_index(drop=True)
 
 
+def _edge_table(ref: ResultRef, measure: Measure) -> pd.DataFrame:
+    """Read one result's ``_edges.tsv``; a damaged table is a data error, not a traceback.
+
+    Parameters
+    ----------
+    ref : ResultRef
+        The result to read.
+    measure : Measure
+        The measure the table is read for; its ``desc`` goes into the message.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table, as `dirconn.io.derivatives.read_edges` reads it.
+
+    Raises
+    ------
+    GroupInputError
+        If the file cannot be read or holds no bytes at all (pandas raises a ``ValueError``
+        subclass for an empty or unparsable table), or if it has no ``band`` column. Both mean a
+        half-written or damaged participant output, which ADR 0009 refuses with one message.
+    """
+    try:
+        edges = read_edges(ref.edges)
+    except (OSError, ValueError) as exc:
+        raise GroupInputError(
+            f"cannot read the edge table {ref.edges} of {measure.desc!r}: {exc}"
+        ) from None
+    if "band" not in edges.columns:
+        columns = ", ".join(str(column) for column in edges.columns) or "none"
+        raise GroupInputError(
+            f"the edge table {ref.edges} of {measure.desc!r} has no 'band' column "
+            f"(columns: {columns}); it is damaged. Rerun the participant level for this subject."
+        )
+    return edges
+
+
 def _node_meta(meta: dict[str, Any], key: str, labels: list[str], where: str) -> dict[str, Any]:
     """Map each node label to its entry of the sidecar list ``key`` (``None`` when absent)."""
     entries = meta.get(key)
@@ -280,12 +339,12 @@ def _subject_rows(
     labels = [str(label) for label in labels]
     regions = _node_meta(ref.meta, "NodeRegions", labels, where)
     hemispheres = _node_meta(ref.meta, "NodeHemispheres", labels, where)
-    edges = read_edges(ref.edges)
+    edges = _edge_table(ref, measure)
     frames = []
     for band in dict.fromkeys(edges["band"]):
         try:
             values = measure_values(measure, edges, band)
-        except ValueError as exc:
+        except (ValueError, KeyError) as exc:
             raise GroupInputError(f"{ref.edges}: {exc}") from None
         sources = values.index.get_level_values("source").to_list()
         targets = values.index.get_level_values("target").to_list()
@@ -359,10 +418,11 @@ def subject_table(inputs: GroupInputs, measure: Measure, exclusions: pd.DataFram
     ------
     GroupInputError
         If the measure cannot be computed from a result (`check_measure`, for example
-        ``net()`` of an antisymmetric result), or an edge table is time-resolved, has a pair
-        twice or lacks a reverse row (`measure_values`); if a sidecar has no ``NodeLabels``,
-        ``NodeRegions`` or ``NodeHemispheres`` of another length, or an edge table names a node
-        that is not in ``NodeLabels``.
+        ``net()`` of an antisymmetric result), or an edge table is damaged: unreadable or empty
+        (`_edge_table`), without a ``band`` column, time-resolved, with a pair twice, without a
+        reverse row, or without one of the columns the measure reads (`measure_values`); if a
+        sidecar has no ``NodeLabels``, ``NodeRegions`` or ``NodeHemispheres`` of another length,
+        or an edge table names a node that is not in ``NodeLabels``.
     """
     excluded_by_pid: dict[str, set[str]] = {}
     for pid, node in zip(exclusions["participant_id"], exclusions["node"], strict=True):
@@ -381,6 +441,34 @@ def subject_table(inputs: GroupInputs, measure: Measure, exclusions: pd.DataFram
         return _empty(SUBJECT_COLUMNS)
     table = pd.concat(frames, ignore_index=True)
     return table.loc[:, list(SUBJECT_COLUMNS)]
+
+
+def _check_regions(rows: pd.DataFrame, family: FamilyConfig) -> None:
+    """Raise if a region of ``sources`` or ``targets`` is in no result (plan R18, Ruling 32).
+
+    A region that no subject has would give one hypothesis with no subject at all: ``n = 0``,
+    every statistic missing and exit code 0. A misspelt region is refused instead, as a misspelt
+    measure or node is (ADR 0009). A region that only *some* subjects have is kept; those
+    subjects get ``no_edge``.
+    """
+    known = ", ".join(
+        sorted(
+            {str(region) for region in rows["source_region"].dropna()}
+            | {str(region) for region in rows["target_region"].dropna()}
+        )
+    )
+    for field, wanted, column in (
+        ("sources", family.sources, "source_region"),
+        ("targets", family.targets, "target_region"),
+    ):
+        present = set(rows[column].dropna())
+        unknown = [region for region in wanted if region not in present]
+        if unknown:
+            raise GroupInputError(
+                f"family {family.name}: the {field} region(s) {unknown} are in no result of band "
+                f"{family.band!r} (its regions: {known or 'none'}). Check the spelling against "
+                "NodeRegions in the result sidecars."
+            )
 
 
 def _check_lateral(rows: pd.DataFrame, family: FamilyConfig) -> None:
@@ -454,7 +542,8 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
     Raises
     ------
     GroupInputError
-        If ``table`` has rows but none of ``family.band``; with ``ipsilateral`` or
+        If ``table`` has rows but none of ``family.band``; if a region of ``family.sources`` or
+        ``family.targets`` is in no row of that band (`_check_regions`); with ``ipsilateral`` or
         ``contralateral``, if a node of a selected edge (source region in ``sources``, target
         region in ``targets``, not excluded) has a hemisphere other than ``"lh"`` or ``"rh"``
         (null or ``"mid"``), or a (participant, condition, region pair, hemisphere pair) has more
@@ -470,6 +559,7 @@ def region_values(table: pd.DataFrame, family: FamilyConfig) -> pd.DataFrame:
             f"family {family.name}: band {family.band!r} is not in the subject table "
             f"(bands: {bands})."
         )
+    _check_regions(rows, family)
     units = list(dict.fromkeys(zip(rows["participant_id"], rows["condition"], strict=True)))
     in_family = rows["source_region"].isin(family.sources) & rows["target_region"].isin(
         family.targets
@@ -950,8 +1040,8 @@ def _subject_matrix(
 ) -> np.ndarray:
     """Return the N x N measure values of one result; absent nodes and the diagonal are NaN."""
     try:
-        values = measure_values(measure, read_edges(ref.edges), band)
-    except ValueError as exc:
+        values = measure_values(measure, _edge_table(ref, measure), band)
+    except (ValueError, KeyError) as exc:
         raise GroupInputError(f"{ref.edges}: {exc}") from None
     n = len(position)
     out = np.full((n, n), np.nan)

@@ -191,7 +191,9 @@ All notable changes to dirconn are listed here. The format follows
 
 - `dirconn.io.derivatives.read_edges` reads the `source`, `target` and `band` columns as text, so a
   node named `NA`, `None` or `1` keeps its name. Before, pandas inferred the column type: such a
-  label came back as a missing value or as a number.
+  label came back as a missing value or as a number. Only `n/a` is read as a missing value now, in
+  every column, which is what dirconn writes: a foreign table with an empty or `NaN` cell in
+  `value`, `p`, `p_adj` or `time` gives a column of text there instead of floats.
 
 ## [0.2.1] - 2026-12-07
 

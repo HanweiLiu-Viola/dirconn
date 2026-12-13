@@ -19,9 +19,14 @@ import numpy as np
 import pytest
 
 from dirconn.reports import figures
-from dirconn.reports.group import GroupReportError, build_group_report
+from dirconn.reports.group import (
+    _REASON_CODES,
+    GroupReportError,
+    build_group_report,
+)
 from dirconn.workflows.group import run_group
 from dirconn.workflows.group_config import group_config_hash, load_group_config
+from dirconn.workflows.group_stats import REASON_WORDS
 from dirconn.workflows.log import close_logging
 from tests.reports._offline import assert_offline
 from tests.workflows._group_fixture import CONDITIONS, NODES, SubjectSpec, make_group_output
@@ -431,6 +436,18 @@ def test_the_reason_codes_are_explained(report: tuple[Path, str]) -> None:
     assert "design record" in explained["stale_result"]
     assert "exclude_nodes" in explained["excluded_node"]
     assert "same available node pairs" in explained["hemisphere_mismatch"]
+
+
+def test_the_reason_codes_match_the_workflow() -> None:
+    """Ruling 29: the page explains exactly the reasons the workflow can produce.
+
+    `dirconn.reports.group` may not import `dirconn.workflows.group_stats`: that module reaches
+    `dirconn.simulation` through `dirconn.workflows.participant`, which the import contracts
+    forbid for `dirconn.reports`. So the two spellings of the vocabulary are pinned here.
+    """
+    codes = [code for code, _ in _REASON_CODES]
+    assert codes[0] == "ok", "the page also explains a subject that is in the test"
+    assert codes[1:] == list(REASON_WORDS)
 
 
 def test_summary_says_when_no_test_has_a_p_value(tmp_path: Path) -> None:
