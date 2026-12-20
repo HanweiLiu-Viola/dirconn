@@ -6,6 +6,21 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Graph metrics for undirected graphs: `local_efficiency` (graph and node level, the weighted
+  definition of Wang et al. 2017, as BCT `efficiency_wei(local=True)`) and
+  `participation_coefficient` (node level, for a partition given with `communities=`).
+  `node_metrics_by_density` passes `communities=` to every density. `dirconn-graph` refuses
+  `--node-metrics participation_coefficient` with exit code 2, because it cannot take a partition.
+- `dirconn.stats.reliability`: test-retest agreement for independent subjects with repeated
+  sessions. `icc_absolute` (single-measurement absolute agreement, ICC(A,1)), `bland_altman`,
+  `paired_comparison`, `group_summary`, `connectivity_similarity` and `subject_session_values`.
+  Bootstrap intervals resample subjects and keep each subject's sessions together.
+- Structural connectivity figures in `dirconn.viz`: `structural_matrix` (a symmetric, non-negative
+  weight array), `structural_connectome` (nodes at their coordinates with the strongest edges) and
+  `structural_node_map` (one value per node; NaN is a cross). Scales follow decision record 0005.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added
