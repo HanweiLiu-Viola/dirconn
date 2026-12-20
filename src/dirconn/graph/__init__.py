@@ -4,8 +4,10 @@
 result (:meth:`Graph.from_connectivity`) or structural connectivity from an external matrix
 (:meth:`Graph.from_array`, :func:`dirconn.io.connectome.read_connectome`). :func:`threshold`
 keeps the strongest edges, and :func:`graph_metrics` and :func:`node_metrics` compute graph
-metrics; :func:`node_metrics_by_density` computes node-level metrics on the thresholded graphs
-of a density grid, and :func:`metric_definition` names the formula of a metric output.
+metrics, including undirected local efficiency. :func:`node_metrics` also computes participation
+coefficients for a supplied community partition. :func:`node_metrics_by_density` computes
+node-level metrics on the thresholded graphs of a density grid, and :func:`metric_definition`
+names the formula of a metric output.
 :func:`null_replicate` makes a degree-preserving null replicate, and :func:`graph_test` tests
 graph-level metrics against null replicates over a density grid. The terms are defined
 in ``docs/glossary.md`` and the design decisions in

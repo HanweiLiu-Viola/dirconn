@@ -609,6 +609,8 @@ Test (the arguments of ``graph_test``):
     Weight settings of a weighted graph (defaults ``max`` and ``inverse``).
 ``--node-metrics NAME [NAME ...]``
     Node-level metrics, without p-values (default ``degree clustering``).
+    ``participation_coefficient`` needs a community partition, which the command cannot take: it
+    exits with 2. Use :func:`dirconn.graph.node_metrics_by_density` with ``communities=``.
 
 Output:
 

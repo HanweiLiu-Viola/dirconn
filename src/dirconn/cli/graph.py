@@ -323,7 +323,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         The exit code: 0 or 1. Invalid arguments exit with 2 through argparse.
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(arguments)
+    parser = build_parser()
+    args = parser.parse_args(arguments)
+    if "participation_coefficient" in args.node_metrics:
+        parser.error(
+            "--node-metrics participation_coefficient needs a community partition, and "
+            f"{PROG} cannot take one; use dirconn.graph.node_metrics_by_density(..., "
+            "communities=...) instead"
+        )
     entities = {"sub": args.participant_label}
     if args.session:
         entities["ses"] = args.session

@@ -26,6 +26,7 @@ def node_metrics_by_density(
     normalize: str = "max",
     length: str = "inverse",
     seed: int | None = None,
+    communities: Sequence[str | int | float] | np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Compute node-level metrics on the thresholded graph at each density.
 
@@ -48,6 +49,9 @@ def node_metrics_by_density(
     seed : int, optional
         Louvain seed for ``"modularity"``, as in :func:`node_metrics`. Default None. Give the
         ``seed`` of :func:`graph_test` to get the partition of its observed graphs.
+    communities : sequence of str or int, optional
+        Fixed community label of each node, as in :func:`node_metrics`. Default None. Required
+        for ``"participation_coefficient"``; the same partition applies at every density.
 
     Input constraints
     -----------------
@@ -69,7 +73,8 @@ def node_metrics_by_density(
     pandas.DataFrame
         Columns of :data:`NODE_COLUMNS`: ``node`` (str), ``metric`` (str), ``definition``
         (str), ``density`` (float), ``value`` (float), ``status`` (str). ``DataFrame.attrs``
-        holds ``densities``, ``binarize``, ``normalize``, ``length`` and ``seed``.
+        holds ``densities``, ``binarize``, ``normalize``, ``length`` and ``seed``, and
+        ``communities`` (as in :func:`node_metrics`) if ``communities`` is given.
 
     Raises
     ------
@@ -99,7 +104,9 @@ def node_metrics_by_density(
     frames = []
     for d in grid:
         g = threshold(graph, density=d, binarize=bool(binarize))
-        frame = node_metrics(g, metrics, normalize=normalize, length=length, seed=seed)
+        frame = node_metrics(
+            g, metrics, normalize=normalize, length=length, seed=seed, communities=communities
+        )
         frame["definition"] = [
             metric_definition(m, directed=g.directed, weighted=not g.is_binary)
             for m in frame["metric"]
@@ -116,4 +123,6 @@ def node_metrics_by_density(
             "seed": seed,
         }
     )
+    if "communities" in frame.attrs:
+        table.attrs["communities"] = frame.attrs["communities"]
     return table
