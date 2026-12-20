@@ -89,6 +89,8 @@ warning.
 | betweenness | yes | edge lengths | networkx `normalized=True` | valid; unreachable pairs add 0 |
 | modularity | error | yes | Q of the Louvain partition of networkx, resolution 1, with a required `seed` | valid; `invalid:no_edges` without edges |
 | assortativity | out-degree of the source and in-degree of the target | error | Pearson correlation (Newman 2003) | `invalid:constant_degree` if a degree sequence has variance 0 |
+| local_efficiency | error | edge lengths `1 / cbrt(w)`; `length="inverse"` only | Wang et al. (2017), as BCT `efficiency_wei(local=True)`: in the neighbourhood of node `i`, the mean of `cbrt(w_ij * w_ik) / d_jk` over ordered pairs `j != k`; 0 for a node with fewer than 2 neighbours; graph value is the mean | valid; unreachable pairs add 0 |
+| participation_coefficient | error | strengths; a binary graph uses edge counts | node level only: `1 - sum_m (s_im / s_i)^2` for a partition the caller gives (`communities=`), not fitted to the graph; 0 for an isolate | valid |
 
 **Edge lengths.** `normalize="max"` (default) divides the weights by the largest weight;
 `length="inverse"` (default) gives `1 / w`, `length="neglog"` gives `-log(w)` and needs every
@@ -99,6 +101,10 @@ weight in (0, 1) after normalization. In a binary graph every edge has a length 
 
 - Clustering, global efficiency, characteristic path length, strength and undirected
   assortativity agree with BCT.
+- Local efficiency and participation coefficient agree with BCT `efficiency_wei(local=True)` and
+  `participation_coef` (`tests/graph/test_structural_metrics.py`, 3 seeds, 12 nodes, absolute
+  tolerance 1e-10). `normalize="max"` gives the BCT value of the weights divided by the largest
+  weight.
 - Betweenness: BCT counts ordered pairs; networkx `normalized=True` equals the BCT count divided
   by `(n-1)(n-2)` for both graph types.
 - Directed assortativity: BCT `assortativity_bin(flag=1)` uses the undirected formula, which
@@ -426,8 +432,10 @@ The same rule applies to the other metrics whose formula depends on the graph ty
 
 - `assortativity`: `assortativity_und` (Newman 2003) or `assortativity_dir_out_in` (out-degree of
   the source and in-degree of the target). Binary graphs only.
-- `global_efficiency`, `path_length`, `betweenness`, `modularity` and `community` (the node output
-  of `modularity`): `<name>_<und|dir>_<bin|wei>`. `modularity` and `community` are undirected only.
+- `global_efficiency`, `local_efficiency`, `path_length`, `betweenness`, `modularity`, `community`
+  (the node output of `modularity`) and `participation_coefficient`:
+  `<name>_<und|dir>_<bin|wei>`. `modularity`, `community`, `local_efficiency` and
+  `participation_coefficient` are undirected only.
   The settings `normalize` and `length` of a weighted graph are recorded next to the key, not in
   it.
 

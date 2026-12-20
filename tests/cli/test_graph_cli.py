@@ -161,6 +161,18 @@ def test_labels_and_lut_together_exit_with_2(tmp_path):
     assert info.value.code == 2
 
 
+def test_participation_coefficient_exits_with_2_before_reading(tmp_path, capsys):
+    args = _args(tmp_path / "absent.csv", tmp_path / "out", "--node-metrics", "degree")
+    args.append("participation_coefficient")
+    with pytest.raises(SystemExit) as info:
+        cli.main(args)
+    assert info.value.code == 2
+    err = capsys.readouterr().err
+    assert "participation_coefficient needs a community partition" in err
+    assert "communities=" in err
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_missing_file_exits_with_1(tmp_path, capsys):
     assert cli.main(_args(tmp_path / "absent.csv", tmp_path / "out")) == 1
     err = capsys.readouterr().err

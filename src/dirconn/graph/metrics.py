@@ -7,7 +7,7 @@ and the matching functions of the Brain Connectivity Toolbox (BCT) are listed in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +26,8 @@ LENGTHS: tuple[str, ...] = ("inverse", "neglog")
 
 OK = "ok"
 """Status of a valid metric value."""
+
+_UNDIRECTED_ONLY = ("modularity", "community", "local_efficiency", "participation_coefficient")
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,26 @@ METRICS: dict[str, MetricSpec] = {
             False,
             "assortativity_bin (flag 0 undirected, flag 1 directed out-in)",
         ),
+        MetricSpec(
+            "local_efficiency",
+            ("graph", "node"),
+            False,
+            True,
+            False,
+            False,
+            True,
+            "efficiency_bin / efficiency_wei (local=True)",
+        ),
+        MetricSpec(
+            "participation_coefficient",
+            ("node",),
+            False,
+            True,
+            False,
+            False,
+            False,
+            "participation_coef",
+        ),
     )
 }
 """Every metric, by name."""
@@ -156,6 +178,8 @@ _TYPED_OUTPUTS = (
     "betweenness",
     "modularity",
     "community",
+    "local_efficiency",
+    "participation_coefficient",
 )
 """Output names whose formula depends on the direction and on the weights."""
 
@@ -173,7 +197,8 @@ def metric_definition(metric: str, *, directed: bool, weighted: bool) -> str:
         An output name of :func:`graph_metrics` or :func:`node_metrics`: ``"degree"``,
         ``"in_degree"``, ``"out_degree"``, ``"strength"``, ``"in_strength"``,
         ``"out_strength"``, ``"clustering"``, ``"global_efficiency"``, ``"path_length"``,
-        ``"betweenness"``, ``"modularity"``, ``"community"`` or ``"assortativity"``. No default.
+        ``"betweenness"``, ``"modularity"``, ``"community"``, ``"local_efficiency"``,
+        ``"participation_coefficient"`` or ``"assortativity"``. No default.
     directed : bool
         True for a directed graph. No default.
     weighted : bool
@@ -184,7 +209,8 @@ def metric_definition(metric: str, *, directed: bool, weighted: bool) -> str:
     - ``degree`` and ``strength`` are outputs of undirected graphs; a directed graph has
       ``in_*`` and ``out_*`` instead.
     - ``strength``, ``in_strength`` and ``out_strength`` need a weighted graph.
-    - ``modularity`` and ``community`` need an undirected graph.
+    - ``modularity``, ``community``, ``local_efficiency`` and ``participation_coefficient``
+      need an undirected graph.
     - ``assortativity`` needs a binary graph.
 
     Behavior
@@ -237,7 +263,7 @@ def metric_definition(metric: str, *, directed: bool, weighted: bool) -> str:
             )
         return "assortativity_dir_out_in" if directed else "assortativity_und"
     elif metric in _TYPED_OUTPUTS:
-        if directed and metric in ("modularity", "community"):
+        if directed and metric in _UNDIRECTED_ONLY:
             raise GraphMetricError(
                 f"{metric!r} is defined for undirected graphs only, got a directed graph."
             )
@@ -269,17 +295,18 @@ def graph_metrics(
         The graph. No default.
     metrics : sequence of str
         Names of graph-level metrics: ``"clustering"``, ``"global_efficiency"``,
-        ``"path_length"``, ``"modularity"``, ``"assortativity"``. No default. Each name occurs
-        once.
+        ``"local_efficiency"``, ``"path_length"``, ``"modularity"``, ``"assortativity"``.
+        No default. Each name occurs once.
     normalize : {"max", "none"}
         Weight normalization before the conversion to edge lengths. Default ``"max"``: divide
         the weights by the largest weight. ``"none"``: use the weights as they are. Applies to
-        ``global_efficiency`` and ``path_length`` of a weighted graph only.
+        ``global_efficiency``, ``local_efficiency`` and ``path_length`` of a weighted graph only.
     length : {"inverse", "neglog"}
         Conversion from weight ``w`` to edge length. Default ``"inverse"``: ``1 / w``.
         ``"neglog"``: ``-log(w)``; every weight must then be in (0, 1) after ``normalize``.
         Applies to ``global_efficiency`` and ``path_length`` of a weighted graph only. In a
-        binary graph, every edge has a length of 1.
+        binary graph, every edge has a length of 1. ``local_efficiency`` requires ``"inverse"``
+        and uses lengths ``1 / cbrt(w)`` in each neighbourhood.
     seed : int, optional
         Seed of the Louvain algorithm. Default None. Required if ``metrics`` contains
         ``"modularity"``; must then be an integer of 0 or more.
@@ -299,6 +326,9 @@ def graph_metrics(
     - ``global_efficiency``: the mean of ``1 / d_ij`` over all ordered pairs ``i != j``, where
       ``d_ij`` is the length of the shortest path. An unreachable pair adds 0. A directed graph
       uses directed paths.
+    - ``local_efficiency``: the mean over nodes of the undirected Wang et al. (2017) local
+      efficiency computed by :func:`node_metrics`. Nodes with fewer than two neighbours and
+      disconnected pairs within a neighbourhood contribute 0.
     - ``path_length``: the mean of ``d_ij`` over all ordered pairs ``i != j``. If the graph is
       not connected (undirected) or not strongly connected (directed), the value is NaN with
       status ``"invalid:disconnected"``. The function never uses the largest component
@@ -356,6 +386,7 @@ def node_metrics(
     normalize: str = "max",
     length: str = "inverse",
     seed: int | None = None,
+    communities: Sequence[str | int | float] | np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Compute node-level metrics: one value for each node and metric.
 
@@ -365,15 +396,20 @@ def node_metrics(
         The graph. No default.
     metrics : sequence of str
         Names of node-level metrics: ``"degree"``, ``"strength"``, ``"clustering"``,
-        ``"betweenness"``, ``"modularity"``. No default. Each name occurs once.
+        ``"betweenness"``, ``"modularity"``, ``"local_efficiency"`` and
+        ``"participation_coefficient"``. No default. Each name occurs once.
     normalize : {"max", "none"}
-        As in :func:`graph_metrics`. Default ``"max"``. Applies to ``betweenness`` of a
-        weighted graph only.
+        As in :func:`graph_metrics`. Default ``"max"``. Applies to ``betweenness`` and
+        ``local_efficiency`` of a weighted graph only.
     length : {"inverse", "neglog"}
-        As in :func:`graph_metrics`. Default ``"inverse"``. Applies to ``betweenness`` of a
-        weighted graph only.
+        As in :func:`graph_metrics`. Default ``"inverse"``. ``betweenness`` supports both
+        choices on weighted graphs. ``local_efficiency`` requires ``"inverse"``.
     seed : int, optional
         As in :func:`graph_metrics`. Required if ``metrics`` contains ``"modularity"``.
+    communities : sequence of str or int, optional
+        Fixed community assignment in :attr:`Graph.nodes` order. Required for
+        ``"participation_coefficient"`` and allowed only with that metric. Labels are integers
+        (including integer-valued floats) or nonempty strings. Default None.
 
     Input constraints
     -----------------
@@ -390,6 +426,17 @@ def node_metrics(
       by ``(n-1)(n-2)`` (directed) or ``(n-1)(n-2)/2`` (undirected). Unreachable pairs add 0.
     - ``modularity`` gives the row ``community``: the community label of each node. Labels
       are 0, 1, 2, ... in the order of the smallest node index of each community.
+    - ``local_efficiency`` uses the undirected Wang et al. (2017) definition. For each node,
+      take the induced graph on its neighbours with edge lengths ``1 / cbrt(w)``. Over all
+      distinct ordered neighbour pairs, average the inverse shortest-path length times the
+      geometric factor ``cbrt(w_ij) * cbrt(w_ik)`` from edges to the focal node ``i``. Each
+      unreachable pair contributes 0. Nodes with fewer than two neighbours have value 0.
+      ``normalize="max"`` divides all weights by the graph maximum and is invariant to uniform
+      scaling. ``normalize="none"`` keeps the input weight scale.
+    - ``participation_coefficient`` is ``1 - sum_m (s_im / s_i)**2`` on an undirected graph,
+      where ``s_im`` is the strength of the edges from node ``i`` to community ``m`` and
+      ``s_i`` is its total strength. Isolates have value 0. On binary graphs strengths are
+      edge counts. The partition is provided by the caller and is not fitted to the graph.
     - The rows are in the order of ``metrics``, then in the order of :attr:`Graph.nodes`.
     - All node-level values are valid (status ``"ok"``).
 
@@ -398,7 +445,8 @@ def node_metrics(
     pandas.DataFrame
         Columns ``node`` (str), ``metric`` (str), ``value`` (float) and ``status`` (str).
         ``DataFrame.attrs`` holds ``normalize``, ``length`` and ``seed``. ``graph`` is not
-        modified.
+        modified. For participation it also holds ``communities``, with labels encoded as
+        integers in order of first appearance.
 
     Raises
     ------
@@ -406,7 +454,8 @@ def node_metrics(
         If a name is not a node-level metric; if a metric does not support the graph type; if
         ``length="neglog"`` and a weight is not in (0, 1) after ``normalize``.
     GraphInputError
-        If ``normalize``, ``length`` or ``seed`` is not valid, or a name occurs twice.
+        If ``normalize``, ``length``, ``seed`` or ``communities`` is not valid, or if a name
+        occurs twice.
 
     Examples
     --------
@@ -418,7 +467,8 @@ def node_metrics(
     [9.0]
     """
     names = _check_request(graph, metrics, "node", normalize, length, seed)
-    cache = _Cache(graph, normalize, length)
+    partition = _check_communities(graph, names, communities)
+    cache = _Cache(graph, normalize, length, partition)
     rows: list[dict[str, Any]] = []
     for name in names:
         for metric, values in _NODE_FUNCTIONS[name](cache, seed):
@@ -426,6 +476,8 @@ def node_metrics(
                 rows.append({"node": node, "metric": metric, "value": float(value), "status": OK})
     frame = pd.DataFrame(rows, columns=["node", "metric", "value", "status"])
     frame.attrs.update({"normalize": normalize, "length": length, "seed": seed})
+    if partition is not None:
+        frame.attrs["communities"] = partition.tolist()
     return frame
 
 
@@ -472,6 +524,8 @@ def _check_request(
                 f"{name} needs a weighted graph. On a binary graph, {name} equals degree; use "
                 "'degree' instead."
             )
+    if "local_efficiency" in names and length != "inverse":
+        raise GraphMetricError("local_efficiency requires length='inverse'.")
     if "modularity" in names:
         if seed is None or isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
             raise GraphInputError(f"modularity needs seed, an integer of 0 or more, got {seed!r}.")
@@ -482,16 +536,53 @@ def _check_request(
     return names
 
 
+def _check_communities(
+    graph: Graph,
+    names: Sequence[str],
+    communities: Sequence[str | int | float] | np.ndarray | None,
+) -> np.ndarray | None:
+    if "participation_coefficient" not in names:
+        if communities is not None:
+            raise GraphInputError(
+                "Give communities only when requesting participation_coefficient."
+            )
+        return None
+    if communities is None or isinstance(communities, str | bytes | Mapping | Set):
+        raise GraphInputError("participation_coefficient needs one community label per node.")
+    try:
+        labels = tuple(communities)
+    except TypeError:
+        raise GraphInputError("communities must be a sequence of labels in node order.") from None
+    if len(labels) != graph.n_nodes:
+        raise GraphInputError(f"communities must have length {graph.n_nodes}, got {len(labels)}.")
+    codes: dict[str | int, int] = {}
+    indices = []
+    for label in labels:
+        if isinstance(label, str) and label.strip():
+            key: str | int = label
+        elif isinstance(label, int | np.integer) and not isinstance(label, bool | np.bool_):
+            key = int(label)
+        elif isinstance(label, float | np.floating) and label.is_integer():
+            key = int(label)
+        else:
+            raise GraphInputError("Each community label must be an integer or nonempty string.")
+        indices.append(codes.setdefault(key, len(codes)))
+    return np.asarray(indices, dtype=np.intp)
+
+
 # ---------------------------------------------------------------------- shared computations
 
 
 class _Cache:
     """Values that several metrics share, computed once per call."""
 
-    def __init__(self, graph: Graph, normalize: str, length: str) -> None:
+    def __init__(
+        self, graph: Graph, normalize: str, length: str, communities: np.ndarray | None = None
+    ) -> None:
         self.graph = graph
         self.normalize = normalize
         self.length = length
+        self.communities = communities
         self.adjacency = graph.weights > 0
         self._distances: np.ndarray | None = None
         self._lengths: np.ndarray | None = None
@@ -634,6 +725,51 @@ def _graph_efficiency(cache: _Cache, seed: int | None) -> tuple[float, str]:
     return float(inverse.sum() / (n * (n - 1))), OK
 
 
+def _local_efficiency_nodes(cache: _Cache) -> np.ndarray:
+    from scipy.sparse.csgraph import floyd_warshall
+
+    result = np.zeros(cache.graph.n_nodes)
+    if not cache.adjacency.any():
+        return result
+    root = np.cbrt(cache.graph.weights)
+    if cache.normalize == "max":
+        root /= root.max()
+    lengths = np.divide(1.0, root, out=np.zeros_like(root), where=cache.adjacency)
+    for node, adjacent in enumerate(cache.adjacency):
+        neighbours = np.flatnonzero(adjacent)
+        k = len(neighbours)
+        if k < 2:
+            continue
+        distances = floyd_warshall(lengths[np.ix_(neighbours, neighbours)], directed=False)
+        np.fill_diagonal(distances, np.inf)
+        incident = root[node, neighbours]
+        result[node] = incident @ (1.0 / distances / (k * (k - 1))) @ incident
+    return result
+
+
+def _graph_local_efficiency(cache: _Cache, seed: int | None) -> tuple[float, str]:
+    return float(_local_efficiency_nodes(cache).mean()), OK
+
+
+def _node_local_efficiency(cache: _Cache, seed: int | None) -> list[tuple[str, np.ndarray]]:
+    return [("local_efficiency", _local_efficiency_nodes(cache))]
+
+
+def _node_participation(cache: _Cache, seed: int | None) -> list[tuple[str, np.ndarray]]:
+    labels = cache.communities
+    assert labels is not None  # validated in node_metrics
+    weights = cache.graph.weights
+    # Scaling by each node's maximum preserves its strength shares and avoids overflow.
+    largest = weights.max(axis=1, keepdims=True)
+    scaled = np.divide(weights, largest, out=np.zeros_like(weights), where=largest > 0)
+    strength = scaled.sum(axis=1, keepdims=True)
+    membership = labels[:, None] == np.arange(labels.max() + 1)
+    shares = np.divide(scaled, strength, out=np.zeros_like(weights), where=strength > 0)
+    value = np.clip(1.0 - np.sum((shares @ membership) ** 2, axis=1), 0.0, 1.0)
+    value[strength[:, 0] == 0] = 0.0
+    return [("participation_coefficient", value)]
+
+
 def _graph_path_length(cache: _Cache, seed: int | None) -> tuple[float, str]:
     n = cache.graph.n_nodes
     reach = cache.distances[~np.eye(n, dtype=bool)]
@@ -730,6 +866,7 @@ def _node_modularity(cache: _Cache, seed: int | None) -> list[tuple[str, np.ndar
 _GRAPH_FUNCTIONS: dict[str, Callable[[_Cache, int | None], tuple[float, str]]] = {
     "clustering": _graph_clustering,
     "global_efficiency": _graph_efficiency,
+    "local_efficiency": _graph_local_efficiency,
     "path_length": _graph_path_length,
     "modularity": _graph_modularity,
     "assortativity": _graph_assortativity,
@@ -739,6 +876,8 @@ _NODE_FUNCTIONS: dict[str, Callable[[_Cache, int | None], list[tuple[str, np.nda
     "degree": _node_degree,
     "strength": _node_strength,
     "clustering": _node_clustering,
+    "local_efficiency": _node_local_efficiency,
+    "participation_coefficient": _node_participation,
     "betweenness": _node_betweenness,
     "modularity": _node_modularity,
 }
