@@ -10,7 +10,8 @@ the title.
 functions are in :mod:`dirconn.viz.matrices`, :mod:`dirconn.viz.spectra` and
 :mod:`dirconn.viz.graphs`, which also has :func:`plot_null` for the result of a graph test. The
 figures that need more than a result (a grouping of the nodes, the cortical surface) are in
-:mod:`dirconn.viz.brain`. All of them are re-exported here.
+:mod:`dirconn.viz.brain`. Structural matrices and coordinate projections are in
+:mod:`dirconn.viz.structural`. All of them are re-exported here.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from dirconn.viz.matrices import (
     truth_comparison,
 )
 from dirconn.viz.spectra import directed_spectrum
+from dirconn.viz.structural import structural_connectome, structural_matrix, structural_node_map
 
 __all__ = [
     "GUARD_CAPTION",
@@ -56,6 +58,9 @@ __all__ = [
     "plot",
     "plot_null",
     "region_values",
+    "structural_connectome",
+    "structural_matrix",
+    "structural_node_map",
     "time_frequency",
     "truth_comparison",
     "yeo_groups",

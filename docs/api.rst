@@ -192,7 +192,9 @@ Figures
 
 ``Connectivity.plot(kind=...)`` draws the result alone (matrices, spectra, panels and small graphs;
 see :meth:`dirconn.Connectivity.plot`). The functions of :mod:`dirconn.viz` need more than a result:
-several results side by side, a grouping of the nodes, or the cortical surface.
+several results side by side, a grouping of the nodes, or the cortical surface. The ``structural_``
+functions draw a structural weight matrix, or a structural :class:`~dirconn.graph.Graph` at its node
+coordinates in millimetres.
 
 .. currentmodule:: dirconn.viz
 
@@ -209,6 +211,9 @@ several results side by side, a grouping of the nodes, or the cortical surface.
    region_values
    dominant_networks
    plot_null
+   structural_matrix
+   structural_connectome
+   structural_node_map
 
 Graph analysis
 --------------
