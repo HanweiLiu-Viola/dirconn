@@ -283,7 +283,7 @@ def _edge_rows(
                     continue
                 for k, time in enumerate(times):
                     row: dict[str, Any] = {"source": s, "target": t, "band": name}
-                    if timed:
+                    if time is not None:
                         row["time"] = float(time)
                     row["value"] = float(values[i, j, k])
                     row.update({"p": None, "p_adj": None, "significant": None})
