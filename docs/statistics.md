@@ -50,6 +50,23 @@ rates near 0 or 1, where the normal (Wald) interval fails. `mcnemar_exact(b, c)`
 two-sided McNemar test of two rates measured on the same units, from the two discordant counts
 (binomial with probability 1/2 on `b + c`).
 
+## Test-retest reliability
+
+`dirconn.stats.reliability` compares one value per subject across repeated sessions, such as a
+graph metric of each subject's connectome in two scans. Rows are independent subjects. Every
+bootstrap resamples whole subjects, never sessions or edges.
+
+- `subject_session_values` turns a long table into one row per subject and one column per session.
+- `icc_absolute` gives ICC(A,1) (McGraw & Wong 1996; ICC(2,1) in Shrout & Fleiss 1979): two-way
+  random effects, absolute agreement, single measurement. A constant shift between sessions lowers it.
+- `paired_comparison` gives the mean of `second - first`, the paired t test, Cohen's dz and the
+  signed-rank test.
+- `bland_altman` gives the bias and the limits of agreement, by default bias ± 1.96 SD of the
+  differences (Bland & Altman 1986).
+- `group_summary` gives feature-wise means, SDs and bootstrap intervals over subjects.
+- `connectivity_similarity` correlates each subject's edge profile in one session with every
+  subject's profile in the other. These values are descriptive: they share subjects.
+
 ## Condition contrast and baseline
 
 `contrast_test(estimator, data_a, data_b, n_permutations=, seed=)` relabels the pooled trials (group

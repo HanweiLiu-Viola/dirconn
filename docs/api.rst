@@ -168,6 +168,25 @@ family (see :doc:`outputs` and :doc:`decisions/0009-group-level`). These names l
    stats.signed_rank.adjust
    stats.signed_rank.SignedRankResult
 
+Test-retest agreement and subject-level summaries take one value per subject and session (see
+:doc:`statistics`). These names live in ``dirconn.stats.reliability``:
+
+.. autosummary::
+   :toctree: generated
+   :nosignatures:
+
+   stats.reliability.subject_session_values
+   stats.reliability.icc_absolute
+   stats.reliability.ICCResult
+   stats.reliability.paired_comparison
+   stats.reliability.PairedComparison
+   stats.reliability.bland_altman
+   stats.reliability.BlandAltmanResult
+   stats.reliability.group_summary
+   stats.reliability.GroupSummary
+   stats.reliability.connectivity_similarity
+   stats.reliability.ConnectivitySimilarity
+
 Figures
 -------
 
