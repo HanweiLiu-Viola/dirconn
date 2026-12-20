@@ -117,7 +117,7 @@ class _Problem:
                 order = self.rng.permutation(n_trials)[:, None]
                 out.append((order * rows + within).reshape(-1))
             else:
-                shift = self.rng.integers(low, high, size=n_trials)[:, None]
+                shift = self.rng.integers(low, high, size=(n_trials, 1))
                 out.append((offsets + (within + shift) % rows).reshape(-1))
         return out
 
