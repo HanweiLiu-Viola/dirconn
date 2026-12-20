@@ -255,7 +255,8 @@ class MTGC(Estimator):
         errors = np.zeros((n, n))
         for i in range(n):
             for j in range(i + 1, n):
-                pair = spectra.values[np.ix_([i, j], [i, j])]
+                ij = np.array([i, j])
+                pair = spectra.values[np.ix_(ij, ij)]
                 try:
                     factor = wilson_factorisation(full_circle(pair, n_fft))
                 except ValueError as exc:
