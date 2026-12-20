@@ -190,5 +190,6 @@ the only complete copy.
 - **No surrogate debiasing and no max-statistic correction.** The corrections are
   Benjamini-Hochberg, Holm, Bonferroni or none, within the family the configuration defines.
 - **No time-resolved group level.** The group level reads band values of one band per block.
-- **No version bump.** The group level ships in `0.3.0.dev0`; the release follows after the
-  acceptance run on real data.
+- **No layer-by-layer comparison on real data.** The acceptance run on real data passed on
+  2026-12-20, and the group level ships in the 0.3.0 release. A second check, which would compare
+  the participant level layer by layer on real data, was dropped, so 0.3.0 has no such comparison.

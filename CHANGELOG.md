@@ -6,6 +6,8 @@ All notable changes to dirconn are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Added
 
 - The group level: `dirconn-bids BIDS_DIR OUTPUT_DIR group --config FILE` tests the participant
@@ -94,6 +96,9 @@ All notable changes to dirconn are listed here. The format follows
   block, epoch or Welch run spans two segments (decision record 0006). `mvar.row_mask` and
   `lagged_design` take `segments=`, `residual_whiteness_check` takes `seams=`, and the
   `block_shuffle_blocks` history entry counts `n_segments` and `n_segments_without_block`.
+  `bootstrap` carries the segments with its blocks and trials. `contrast_test` refuses data with
+  segments, and so does `TrialShuffle` when the data has a mask or a trial of two segments
+  (`ValueError`).
 - `[design]`: paired conditions within a subject (decision record 0007). The recordings of a
   subject are split into two conditions by `condition_entity` (for example `acq` with
   `conditions = ["MedOff", "MedOn"]`); the recordings of a condition are concatenated over
@@ -506,7 +511,8 @@ All notable changes to dirconn are listed here. The format follows
   GitHub Pages, and a release workflow that publishes to TestPyPI and PyPI with Trusted
   Publishing.
 
-[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/HanweiLiu-Viola/dirconn/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.3.0
 [0.2.1]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.2.1
 [0.2.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.2.0
 [0.1.0]: https://github.com/HanweiLiu-Viola/dirconn/releases/tag/v0.1.0
